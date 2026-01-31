@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "countryId": "japan",
+  "meta": {
+    "language": "ru",
+    "totalQuestions": 12,
+    "author": "converted",
+    "lastUpdated": "2026-01-26"
+  },
+  "questions": [
+    {
+      "id": "jp_classic_0001",
+      "question": "Что является национальным цветком Японии?",
+      "answers": [
+        { "text": "Сакура", "correct": true },
+        { "text": "Лотос", "correct": false },
+        { "text": "Хризантема", "correct": false },
+        { "text": "Ирис", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "Сакура символизирует быстротечность жизни."
+    },
+    {
+      "id": "jp_classic_0002",
+      "question": "Самая высокая гора страны?",
+      "answers": [
+        { "text": "Фудзи", "correct": true },
+        { "text": "Хакусан", "correct": false },
+        { "text": "Асама", "correct": false },
+        { "text": "Онтакэ", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "Высота Фудзи — 3776 м."
+    },
+    {
+      "id": "jp_classic_0003",
+      "question": "Столица Японии?",
+      "answers": [
+        { "text": "Токио", "correct": true },
+        { "text": "Киото", "correct": false },
+        { "text": "Осака", "correct": false },
+        { "text": "Нара", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "Столица перенесена в Токио в 1869 году."
+    },
+    {
+      "id": "jp_classic_0004",
+      "question": "Основная валюта Японии?",
+      "answers": [
+        { "text": "Йена", "correct": true },
+        { "text": "Юань", "correct": false },
+        { "text": "Вон", "correct": false },
+        { "text": "Доллар", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "Йена введена в 1871 году."
+    },
+    {
+      "id": "jp_classic_0005",
+      "question": "Традиционное жильё-гостиница с татами?",
+      "answers": [
+        { "text": "Рёкан", "correct": true },
+        { "text": "Риад", "correct": false },
+        { "text": "Рюгван", "correct": false },
+        { "text": "Мотель", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "В рёканах спят на футоне на татами."
+    },
+    {
+      "id": "jp_classic_0006",
+      "question": "Какой океан на востоке Японии?",
+      "answers": [
+        { "text": "Тихий", "correct": true },
+        { "text": "Индийский", "correct": false },
+        { "text": "Атлантический", "correct": false },
+        { "text": "Северный Ледовитый", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "Страна омывается Тихим океаном."
+    },
+    {
+      "id": "jp_classic_0007",
+      "question": "Как называется традиция любования сакурой?",
+      "answers": [
+        { "text": "Ханами", "correct": true },
+        { "text": "Мацури", "correct": false },
+        { "text": "О-сёти", "correct": false },
+        { "text": "О-бон", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "Ханами — пикники под цветущими вишнями."
+    },
+    {
+      "id": "jp_classic_0008",
+      "question": "Главный религиозный комплекс синто — это…",
+      "answers": [
+        { "text": "Святилище", "correct": true },
+        { "text": "Пагода", "correct": false },
+        { "text": "Синагога", "correct": false },
+        { "text": "Базилика", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "Синтоистские храмы называют святилищами."
+    },
+    {
+      "id": "jp_classic_0009",
+      "question": "Какое блюдо наиболее ассоциируется с Японией?",
+      "answers": [
+        { "text": "Суши", "correct": true },
+        { "text": "Такос", "correct": false },
+        { "text": "Паста", "correct": false },
+        { "text": "Паэлья", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "Суши — визитная карточка кухни."
+    },
+    {
+      "id": "jp_classic_0010",
+      "question": "Глава государства по Конституции?",
+      "answers": [
+        { "text": "Император", "correct": true },
+        { "text": "Президент", "correct": false },
+        { "text": "Король", "correct": false },
+        { "text": "Канцлер", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "Император — символ нации, власть у парламента."
+    },
+    {
+      "id": "jp_classic_0011",
+      "question": "Древняя столица до Токио?",
+      "answers": [
+        { "text": "Киото", "correct": true },
+        { "text": "Нара", "correct": false },
+        { "text": "Камакура", "correct": false },
+        { "text": "Кобе", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "Киото — столица более 1000 лет."
+    },
+    {
+      "id": "jp_classic_0012",
+      "question": "Первая постоянная столица страны?",
+      "answers": [
+        { "text": "Нара", "correct": true },
+        { "text": "Камакура", "correct": false },
+        { "text": "Эдо", "correct": false },
+        { "text": "Нагоя", "correct": false }
+      ],
+      "timeSec": 20,
+      "difficulty": 1,
+      "fact": "Нара — столица периода Нара (710–794)."
+    }
+  ]
+}

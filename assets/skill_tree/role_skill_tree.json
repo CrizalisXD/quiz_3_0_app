@@ -1,0 +1,145 @@
+{
+  "version": "1.0.0",
+  "roleLevelCap": 60,
+
+  "unlockMilestones": {
+    "pathB_unlock_at": 20,
+    "pathC_unlock_at": 30,
+    "tier3_upgrades_at": 40,
+    "tier4_upgrades_at": 50
+  },
+
+  "roles": [
+    {
+      "roleId": "scholar",
+      "name": "Scholar",
+      "fantasy": "Специалист по знаниям и точности. Делает ставку на понимание вопроса и устойчивость к ошибкам.",
+
+      "paths": [
+        {
+          "pathId": "A",
+          "name": "Analysis",
+          "skills": [
+            {
+              "skillId": "scholar_analysis_passive_1",
+              "type": "passive",
+              "name": "Deep Reading",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "mistake_penalty_reduction": 0.05 } },
+                { "tier": 2, "effect": { "mistake_penalty_reduction": 0.10 } },
+                { "tier": 3, "effect": { "mistake_penalty_reduction": 0.15 } },
+                { "tier": 4, "effect": { "mistake_penalty_reduction": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "scholar_analysis_passive_2",
+              "type": "passive",
+              "name": "Fact Memory",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "xp_bonus": 0.03 } },
+                { "tier": 2, "effect": { "xp_bonus": 0.06 } },
+                { "tier": 3, "effect": { "xp_bonus": 0.09 } },
+                { "tier": 4, "effect": { "xp_bonus": 0.12 } }
+              ]
+            },
+            {
+              "skillId": "scholar_analysis_active",
+              "type": "active",
+              "name": "Eliminate Wrong Answer",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "eliminate_answers": 1 } },
+                { "tier": 2, "effect": { "eliminate_answers": 1, "cooldown_reduction": 0.1 } },
+                { "tier": 3, "effect": { "eliminate_answers": 2 } },
+                { "tier": 4, "effect": { "eliminate_answers": 2, "cooldown_reduction": 0.2 } }
+              ]
+            }
+          ]
+        },
+
+        {
+          "pathId": "B",
+          "name": "Consistency",
+          "skills": [
+            {
+              "skillId": "scholar_consistency_passive_1",
+              "type": "passive",
+              "name": "Stable Focus",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "time_bonus": 0.05 } },
+                { "tier": 2, "effect": { "time_bonus": 0.10 } },
+                { "tier": 3, "effect": { "time_bonus": 0.15 } },
+                { "tier": 4, "effect": { "time_bonus": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "scholar_consistency_passive_2",
+              "type": "passive",
+              "name": "Cold Mind",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "combo_loss_reduction": 0.10 } },
+                { "tier": 2, "effect": { "combo_loss_reduction": 0.20 } },
+                { "tier": 3, "effect": { "combo_loss_reduction": 0.30 } },
+                { "tier": 4, "effect": { "combo_loss_reduction": 0.40 } }
+              ]
+            },
+            {
+              "skillId": "scholar_consistency_active",
+              "type": "active",
+              "name": "Extra Thinking Time",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "extra_time_sec": 3 } },
+                { "tier": 2, "effect": { "extra_time_sec": 5 } },
+                { "tier": 3, "effect": { "extra_time_sec": 7 } },
+                { "tier": 4, "effect": { "extra_time_sec": 10 } }
+              ]
+            }
+          ]
+        },
+
+        {
+          "pathId": "C",
+          "name": "Mastery",
+          "skills": [
+            {
+              "skillId": "scholar_mastery_passive_1",
+              "type": "passive",
+              "name": "Perfect Recall",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "perfect_answer_xp_bonus": 0.05 } },
+                { "tier": 2, "effect": { "perfect_answer_xp_bonus": 0.10 } },
+                { "tier": 3, "effect": { "perfect_answer_xp_bonus": 0.15 } },
+                { "tier": 4, "effect": { "perfect_answer_xp_bonus": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "scholar_mastery_passive_2",
+              "type": "passive",
+              "name": "Long-Term Knowledge",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "retry_penalty_reduction": 0.10 } },
+                { "tier": 2, "effect": { "retry_penalty_reduction": 0.20 } },
+                { "tier": 3, "effect": { "retry_penalty_reduction": 0.30 } },
+                { "tier": 4, "effect": { "retry_penalty_reduction": 0.40 } }
+              ]
+            },
+            {
+              "skillId": "scholar_mastery_active",
+              "type": "active",
+              "name": "Second Chance",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "ignore_first_mistake": true } },
+                { "tier": 2, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.9 } },
+                { "tier": 3, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.8 } },
+                { "tier": 4, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.7 } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+
