@@ -1,12 +1,12 @@
 import 'dart:convert';
-import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// =======================
-/// AppStateRules.md
-/// =======================
-enum AppState { idle, quiz_active, results }
+import 'package:quiz_3_0_app/core/app_state.dart';
+import 'package:quiz_3_0_app/core/leveling.dart';
+import 'package:quiz_3_0_app/core/secure_session_store.dart';
+import 'package:quiz_3_0_app/core/storage_keys.dart';
+import 'package:quiz_3_0_app/core/widgets/app_back_button.dart';
 
 /// =======================
 /// ROUTES (Общая схема маршрутов)
@@ -18,14 +18,6 @@ class AppRoutes {
   static const countryStats = '/country-stats';
   static const collections = '/collections';
   static const editProfile = '/create-character'; // edit-mode
-}
-
-/// =======================
-/// Storage keys (SyncPolicy_LocalOnly.md + Data contracts.md)
-/// =======================
-class LocalKeys {
-  static const sessionJson = 'localStorage.session';
-  static const profileSnapshotJson = 'localStorage.profileSnapshot';
 }
 
 /// =======================
@@ -101,14 +93,14 @@ abstract class ProfileScreenDeps {
 /// =======================
 class LocalProfileStore {
   Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
+  final SecureSessionStore _sessionStore = const SecureSessionStore();
 
   Future<Map<String, dynamic>> readSessionRoot() async {
-    final p = await _prefs;
-    final raw = p.getString(LocalKeys.sessionJson);
+    final raw = await _sessionStore.readSessionJson();
     if (raw == null || raw.isEmpty) return {};
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is Map) return Map<String, dynamic>.from(decoded as Map);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
       return {};
     } catch (_) {
       return {};
@@ -117,7 +109,7 @@ class LocalProfileStore {
 
   Future<Map<String, dynamic>> readSnapshot() async {
     final p = await _prefs;
-    final raw = p.getString(LocalKeys.profileSnapshotJson);
+    final raw = p.getString(StorageKeys.profileSnapshotJson);
     if (raw == null || raw.isEmpty) {
       final now = DateTime.now().millisecondsSinceEpoch;
       final snap = {
@@ -129,7 +121,7 @@ class LocalProfileStore {
         'roleProgress': {},
         'achievements': {},
       };
-      await p.setString(LocalKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snap}));
+      await p.setString(StorageKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snap}));
       return Map<String, dynamic>.from(snap);
     }
 
@@ -384,6 +376,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final rank = (snap['rank'] as String?) ?? 'Bronze I';
     final playerLevel = (snap['playerLevel'] as num?)?.toInt() ?? 1;
+    final totalXp = (snap['xp'] as num?)?.toInt() ?? 0;
+    int? xpInLevel = (snap['xpInLevel'] as num?)?.toInt();
+    int? xpToNext = (snap['xpToNext'] as num?)?.toInt();
+    if (xpInLevel == null || xpToNext == null) {
+      final prog = Leveling.computeFromTotalXp(totalXp);
+      xpInLevel = prog.xpInLevel;
+      xpToNext = prog.xpToNext;
+    }
+    final int xpInLevelVal = xpInLevel;
+    final int xpToNextVal = xpToNext;
+    final xpProgress = xpToNextVal > 0 ? (xpInLevelVal / xpToNextVal).clamp(0.0, 1.0) : 1.0;
 
     final gold = (economy['gold'] as num?)?.toInt() ?? 0;
     final gems = (economy['gems'] as num?)?.toInt() ?? 0;
@@ -411,9 +414,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               pinned: true,
               elevation: 0,
               backgroundColor: const Color(0xFF0E0F12),
-              leading: IconButton(
-                onPressed: () => widget.deps.back(context),
-                icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
+              leading: AppBackButton(
+                onTap: () => widget.deps.back(context),
               ),
               title: const Text(
                 'Профиль',
@@ -460,6 +462,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               _PillText(text: rank),
                               const SizedBox(width: 10),
                               _PillText(text: 'Lv $playerLevel'),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Column(
+                            children: [
+                              Text(
+                                xpToNextVal > 0 ? 'XP $xpInLevelVal / $xpToNextVal' : 'XP MAX',
+                                style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700),
+                              ),
+                              const SizedBox(height: 6),
+                              LinearProgressIndicator(
+                                value: xpProgress,
+                                minHeight: 6,
+                                backgroundColor: Colors.white12,
+                                valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF9BD4FF)),
+                              ),
                             ],
                           ),
                         ],
@@ -556,7 +574,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 text: 'Навыки роли',
                                 onTap: () {
                                   // Role skill tree screen.md: запрещён во время Quiz
-                                  if (widget.deps.appState == AppState.quiz_active) {
+                                  if (widget.deps.appState == AppState.quizActive) {
                                     _snack(context, 'Недоступно во время квиза');
                                     return;
                                   }

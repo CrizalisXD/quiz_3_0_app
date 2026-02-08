@@ -5,15 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:quiz_3_0_app/core/app_state.dart';
+import 'package:quiz_3_0_app/core/navigation/animation_routes.dart';
 import 'package:quiz_3_0_app/features/home/home_screen.dart' as home;
 import 'package:quiz_3_0_app/features/levels/level_screen.dart';
-
-/// ------------------------------------------------------------
-/// AppStateRules.md: запрет открытия сервис/route во время Quiz
-/// ------------------------------------------------------------
-enum AppState { idle, quizActive, results }
-
-final appStateProvider = StateProvider<AppState>((ref) => AppState.idle);
 
 /// ------------------------------------------------------------
 /// Route args
@@ -72,7 +67,7 @@ class LevelProgress {
 
 class CityProgress {
   final bool isUnlocked;
-  final Map<int, LevelProgress> levels; // 1..10
+  final Map<int, LevelProgress> levels; // 1..5
   final int completionPct; // 0..100 (rounded)
 
   const CityProgress({
@@ -83,7 +78,7 @@ class CityProgress {
 
   factory CityProgress.defaults({required bool unlocked}) => CityProgress(
         isUnlocked: unlocked,
-        levels: {for (int i = 1; i <= 10; i++) i: LevelProgress.defaults()},
+        levels: {for (int i = 1; i <= 5; i++) i: LevelProgress.defaults()},
         completionPct: 0,
       );
 
@@ -95,8 +90,8 @@ class CityProgress {
       if (k == null) continue;
       parsed[k] = LevelProgress.fromJson((e.value as Map).cast<String, dynamic>());
     }
-    // ensure 1..10 exist
-    for (int i = 1; i <= 10; i++) {
+    // ensure 1..5 exist
+    for (int i = 1; i <= 5; i++) {
       parsed.putIfAbsent(i, () => LevelProgress.defaults());
     }
 
@@ -204,18 +199,18 @@ final countryProgressProvider =
 });
 
 CountryProgress _recomputeUnlocksAndPct(CountryProgress input) {
-  int cityStars(CityProgress c) => c.levels.values.fold<int>(0, (a, lp) => a + lp.bestStars).clamp(0, 10 * 3);
+  int cityStars(CityProgress c) => c.levels.values.fold<int>(0, (a, lp) => a + lp.bestStars).clamp(0, 5 * 3);
 
   // FIX: ProgressRules/CityScreen.md
-  // completionPct = floor(sumStars/(10*3)*100), 100% только при sumStars==maxStars
+  // completionPct = floor(sumStars/(5*3)*100), 100% только при sumStars==maxStars
   int pctFromStars(int stars) {
-    const max = 10 * 3;
+    const max = 5 * 3;
     if (stars >= max) return 100;
     return ((stars / max) * 100.0).floor().clamp(0, 99);
   }
 
   bool allPrevLevelsHaveAtLeastOneStar(CityProgress prev) {
-    for (int i = 1; i <= 10; i++) {
+    for (int i = 1; i <= 5; i++) {
       if ((prev.levels[i]?.bestStars ?? 0) < 1) return false;
     }
     return true;
@@ -260,10 +255,15 @@ class CityScreen extends ConsumerWidget {
       final countryId = m['countryId'] as String?;
       final countryName = m['countryName'] as String?;
       final countryArtAsset = m['countryArtAsset'] as String?;
+      final headerArtAsset = m['headerArtAsset'] as String?;
       final heroTag = m['heroTag'] as String?;
       final cityIdsRaw = m['cityIds'];
 
-      if (countryId == null || countryName == null || countryArtAsset == null || heroTag == null) return null;
+      if (countryId == null ||
+          countryName == null ||
+          countryArtAsset == null ||
+          headerArtAsset == null ||
+          heroTag == null) return null;
 
       final cityIds = cityIdsRaw is List ? cityIdsRaw.map((e) => e.toString()).toList() : const <String>[];
 
@@ -271,6 +271,7 @@ class CityScreen extends ConsumerWidget {
         countryId: countryId,
         countryName: countryName,
         countryArtAsset: countryArtAsset,
+        headerArtAsset: headerArtAsset,
         heroTag: heroTag,
         cityIds: cityIds,
       );
@@ -315,75 +316,122 @@ class _CityScreenBody extends StatelessWidget {
 
   const _CityScreenBody({required this.args, required this.progress});
 
-  String _cityName(int i) => 'City $i';
+  String _cityName(int i) {
+    if (args.cityIds.isNotEmpty && args.cityIds.length >= i) {
+      final id = args.cityIds[i - 1];
+      final name = id
+          .replaceAll('japan_', '')
+          .replaceAll('egypt_', '')
+          .replaceAll('france_', '')
+          .replaceAll('brazil_', '')
+          .replaceAll('norway_', '')
+          .replaceAll(RegExp(r'[_\\d]+'), ' ')
+          .trim();
+      if (name.isNotEmpty) {
+        return name[0].toUpperCase() + name.substring(1);
+      }
+    }
+    return 'City $i';
+  }
 
   String? _cityArtAsset(String cityId, int cityIndex) {
     // FIX: pubspec.yaml включает assets/ui/cities/
     if (args.cityIds.isNotEmpty && args.cityIds.length >= cityIndex) {
       final stableId = args.cityIds[cityIndex - 1];
-      return 'assets/ui/cities/$stableId.png';
+      return 'assets/ui/cities/${args.countryId}/$stableId.png';
     }
-    return 'assets/ui/cities/$cityId.png';
+    return 'assets/ui/cities/${args.countryId}/$cityId.png';
   }
+
+  String _countryHeaderFallback() => 'assets/ui/countries/${args.countryId}.png';
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       // AppBar отсутствует (Экран городов.md)
-      body: CustomScrollView(
-        physics: const ClampingScrollPhysics(), // FIX: AnimationSystem.md (Scroll physics = clamped)
-        slivers: [
-          SliverPersistentHeader(
-            pinned: false,
-            delegate: _CountryHeaderDelegate(
-              minExtentPx: 76,
-              maxExtentPx: 220,
-              heroTag: args.heroTag, // NEW
-              countryName: args.countryName,
-              artAsset: args.countryArtAsset,
-              onBack: () => Navigator.of(context).maybePop(),
-              onSettings: () => Navigator.of(context).pushNamed('/settings'),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: Image.asset(
+              args.countryArtAsset,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             ),
           ),
-
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
-            sliver: SliverList.separated(
-              itemCount: 5,
-              separatorBuilder: (_, __) => const SizedBox(height: 12),
-              itemBuilder: (_, index) {
-                final cityIndex = index + 1;
-                final cityId = 'city_$cityIndex';
-                final cp = progress.cities[cityId]!;
-                final locked = !cp.isUnlocked;
-
-                return _CityCard(
-                  cityId: cityId,
-                  cityLabel: _cityName(cityIndex),
-                  completionPct: cp.completionPct,
-                  locked: locked,
-                  onTap: () {
-                    if (locked) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Пройди предыдущий город на 1★ во всех уровнях')),
-                      );
-                      return;
+          Positioned.fill(
+            child: Container(color: const Color(0xFFFFFFFF).withOpacity(0.55)),
+          ),
+          CustomScrollView(
+            physics: const ClampingScrollPhysics(), // FIX: AnimationSystem.md (Scroll physics = clamped)
+            slivers: [
+              SliverPersistentHeader(
+                pinned: false,
+                delegate: _CountryHeaderDelegate(
+                  minExtentPx: 60,
+                  maxExtentPx: 120,
+                  heroTag: args.heroTag, // NEW
+                  countryName: args.countryName,
+                  artAsset: args.headerArtAsset,
+                  fallbackArtAsset: _countryHeaderFallback(),
+                  onBack: () async {
+                    final didPop = await Navigator.of(context).maybePop();
+                    if (!didPop && context.mounted) {
+                      Navigator.of(context).pushNamedAndRemoveUntil('/home', (r) => false);
                     }
+                  },
+                  onSettings: () => Navigator.of(context).pushNamed('/settings'),
+                ),
+              ),
 
-                    Navigator.of(context).pushNamed(
-                      LevelScreen.routeName,
-                      arguments: LevelScreenArgs(
-                        countryId: args.countryId,
-                        countryName: args.countryName,
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+                sliver: SliverList.separated(
+                  itemCount: 5,
+                  separatorBuilder: (_, __) => const SizedBox(height: 12),
+                  itemBuilder: (_, index) {
+                    final cityIndex = index + 1;
+                    final cityId = 'city_$cityIndex';
+                    final cp = progress.cities[cityId]!;
+                    final locked = !cp.isUnlocked;
+
+                    return _StaggeredReveal(
+                      index: index,
+                      child: _CityCard(
                         cityId: cityId,
-                        cityName: _cityName(cityIndex),
-                        cityArtAsset: _cityArtAsset(cityId, cityIndex),
+                        cityLabel: _cityName(cityIndex),
+                        completionPct: cp.completionPct,
+                        locked: locked,
+                        artAsset: _cityArtAsset(cityId, cityIndex),
+                        onTap: () {
+                          if (locked) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Пройди предыдущий город на 1★ во всех уровнях')),
+                            );
+                            return;
+                          }
+
+                          Navigator.of(context).push(
+                            AnimationRoutes.cardToTopArea(
+                              page: const LevelScreen(),
+                              settings: RouteSettings(
+                                name: LevelScreen.routeName,
+                                arguments: LevelScreenArgs(
+                                  countryId: args.countryId,
+                                  countryName: args.countryName,
+                                  cityId: cityId,
+                                  cityName: _cityName(cityIndex),
+                                  cityArtAsset: _cityArtAsset(cityId, cityIndex),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     );
                   },
-                );
-              },
-            ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -400,6 +448,7 @@ class _CountryHeaderDelegate extends SliverPersistentHeaderDelegate {
   final String heroTag; // NEW
   final String countryName;
   final String? artAsset;
+  final String? fallbackArtAsset;
   final VoidCallback onBack;
   final VoidCallback onSettings;
 
@@ -409,6 +458,7 @@ class _CountryHeaderDelegate extends SliverPersistentHeaderDelegate {
     required this.heroTag,
     required this.countryName,
     required this.artAsset,
+    required this.fallbackArtAsset,
     required this.onBack,
     required this.onSettings,
   });
@@ -425,36 +475,70 @@ class _CountryHeaderDelegate extends SliverPersistentHeaderDelegate {
     final radius = lerpDouble(22, 14, t)!;
 
     final header = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 10),
+      padding: const EdgeInsets.fromLTRB(16, 24, 16, 10),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),
         child: Stack(
           fit: StackFit.expand,
           children: [
             if (artAsset != null)
-              Image.asset(artAsset!, fit: BoxFit.cover)
+              Image.asset(
+                artAsset!,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) {
+                  if (fallbackArtAsset == null) return Container(color: Colors.black12);
+                  return Image.asset(
+                    fallbackArtAsset!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(color: Colors.black12),
+                  );
+                },
+              )
+            else if (fallbackArtAsset != null)
+              Image.asset(
+                fallbackArtAsset!,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Container(color: Colors.black12),
+              )
             else
               Container(color: Colors.black12),
 
             Container(color: Colors.black.withOpacity(0.20)),
 
-            Positioned(
-              left: 10,
-              top: 10,
-              child: _HeaderIconButton(icon: Icons.arrow_back, onTap: onBack),
-            ),
-            Positioned(
-              right: 10,
-              top: 10,
-              child: _HeaderIconButton(icon: Icons.settings, onTap: onSettings),
+            SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _HeaderIconButton(
+                      onTap: onBack,
+                      child: Image.asset(
+                        'assets/ui/buttons/back.png',
+                        width: 60,
+                        height: 60,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                    _HeaderIconButton(
+                      onTap: onSettings,
+                      child: Image.asset(
+                        'assets/ui/icons/settings.png',
+                        width: 60,
+                        height: 60,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
 
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 14,
+            Center(
               child: Text(
                 countryName,
+                textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800),
@@ -465,8 +549,7 @@ class _CountryHeaderDelegate extends SliverPersistentHeaderDelegate {
       ),
     );
 
-    // NEW: Hero для кино-перехода Country -> City
-    return Hero(tag: heroTag, child: header);
+    return header;
   }
 
   @override
@@ -480,24 +563,20 @@ class _CountryHeaderDelegate extends SliverPersistentHeaderDelegate {
 }
 
 class _HeaderIconButton extends StatelessWidget {
-  final IconData icon;
+  final Widget child;
   final VoidCallback onTap;
 
-  const _HeaderIconButton({required this.icon, required this.onTap});
+  const _HeaderIconButton({required this.child, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.black.withOpacity(0.35),
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: SizedBox(
-          width: 40,
-          height: 40,
-          child: Icon(icon, color: Colors.white),
-        ),
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: onTap,
+      child: SizedBox(
+        width: 88,
+        height: 88,
+        child: Center(child: child),
       ),
     );
   }
@@ -511,6 +590,7 @@ class _CityCard extends StatelessWidget {
   final String cityLabel;
   final int completionPct;
   final bool locked;
+  final String? artAsset;
   final VoidCallback onTap;
 
   const _CityCard({
@@ -518,6 +598,7 @@ class _CityCard extends StatelessWidget {
     required this.cityLabel,
     required this.completionPct,
     required this.locked,
+    required this.artAsset,
     required this.onTap,
   });
 
@@ -536,8 +617,15 @@ class _CityCard extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                // City art placeholder (в доке есть арт города, но путь не зафиксирован)
-                Container(color: Colors.black12),
+                if (artAsset != null)
+                  Image.asset(
+                    artAsset!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(color: Colors.black12),
+                  )
+                else
+                  Container(color: Colors.black12),
+                Container(color: Colors.black.withOpacity(0.15)),
 
                 // Content
                 Padding(
@@ -547,7 +635,7 @@ class _CityCard extends StatelessWidget {
                     children: [
                       Text(
                         cityLabel,
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18),
                       ),
                       const Spacer(),
                       Row(
@@ -588,6 +676,40 @@ class _CityCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _StaggeredReveal extends StatefulWidget {
+  final int index;
+  final Widget child;
+  const _StaggeredReveal({required this.index, required this.child});
+
+  @override
+  State<_StaggeredReveal> createState() => _StaggeredRevealState();
+}
+
+class _StaggeredRevealState extends State<_StaggeredReveal> {
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.delayed(Duration(milliseconds: 50 * widget.index), () {
+      if (mounted) setState(() => _visible = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedOpacity(
+      opacity: _visible ? 1 : 0,
+      duration: const Duration(milliseconds: 240),
+      child: AnimatedSlide(
+        offset: _visible ? Offset.zero : const Offset(0, -0.04),
+        duration: const Duration(milliseconds: 240),
+        child: widget.child,
       ),
     );
   }

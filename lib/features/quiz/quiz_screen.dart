@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:quiz_3_0_app/core/leveling.dart';
+import 'package:quiz_3_0_app/core/storage_keys.dart';
 class QuizScreen extends StatefulWidget {
   static const routeName = '/quiz';
 
@@ -165,33 +168,6 @@ List<QuestionDef> _buildFallbackPoolForCity(String cityId) {
       timeSec: 20,
     );
   });
-}
-
-/// ------------------------------------------------------------
-/// Local-only store for anti-repeat retry window
-/// ------------------------------------------------------------
-class _QuizLocalStore {
-  static String _kLastSession(String playerId, String cityId, int levelIndex) =>
-      'quiz.lastSession.$playerId.$cityId.$levelIndex';
-
-  final SharedPreferences prefs;
-  _QuizLocalStore(this.prefs);
-
-  List<String> loadLastQuestionIdsOrEmpty(String playerId, String cityId, int levelIndex) {
-    final raw = prefs.getString(_kLastSession(playerId, cityId, levelIndex));
-    if (raw == null || raw.trim().isEmpty) return const [];
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is List) return decoded.map((e) => e.toString()).toList();
-      return const [];
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  Future<void> saveLastQuestionIds(String playerId, String cityId, int levelIndex, List<String> ids) async {
-    await prefs.setString(_kLastSession(playerId, cityId, levelIndex), jsonEncode(ids));
-  }
 }
 
 /// ------------------------------------------------------------
@@ -384,8 +360,6 @@ class _QuizSessionFactory {
   static const int questionCount = 10;
   static const int timePerQuestionSec = 20;
 
-  static String _newSessionId(int seed) => 'qs_${seed}_${Random(seed).nextInt(1 << 20)}';
-
   static List<int> _perm4(Random r) {
     final a = [0, 1, 2, 3];
     for (int i = a.length - 1; i > 0; i--) {
@@ -395,79 +369,6 @@ class _QuizSessionFactory {
       a[j] = tmp;
     }
     return a;
-  }
-
-  static QuizSession start({
-    required QuizScreenArgs args,
-    required List<QuestionDef> pool,
-    required List<String> retryBlockedIds,
-    required int seed,
-  }) {
-    final r = Random(seed);
-
-    // 1) базовый пул
-    final allIds = pool.map((q) => q.questionId).toList();
-
-    // 2) retry: исключаем последние 10 по возможности
-    final blocked = retryBlockedIds.toSet();
-    final allowed = args.mode == QuizMode.retry ? allIds.where((id) => !blocked.contains(id)).toList() : allIds;
-
-    // 3) pick 10 уникальных, fallback для маленького пула
-    final picked = <String>[];
-
-    void pickFrom(List<String> source) {
-      final s = List<String>.from(source);
-      // shuffle deterministic
-      for (int i = s.length - 1; i > 0; i--) {
-        final j = r.nextInt(i + 1);
-        final tmp = s[i];
-        s[i] = s[j];
-        s[j] = tmp;
-      }
-      for (final id in s) {
-        if (picked.length >= questionCount) break;
-        if (picked.contains(id)) continue;
-        picked.add(id);
-      }
-    }
-
-    pickFrom(allowed);
-
-    if (picked.length < questionCount) {
-      // fallback: добираем из полного пула (разрешая повторы относительно lastSession),
-      // но стараемся минимум 5 новых (если возможно).
-      final minNewCount = 5;
-      final newCount = picked.where((id) => !blocked.contains(id)).length;
-      if (args.mode == QuizMode.retry && newCount < minNewCount) {
-        // сначала максимально добрать новых (если есть)
-        final remainingNew = allowed.where((id) => !picked.contains(id)).toList();
-        pickFrom(remainingNew);
-      }
-      // затем добираем чем есть
-      pickFrom(allIds);
-    }
-
-    // если совсем мало вопросов — срежем до доступного
-    final finalPicked = picked.take(questionCount).toList();
-
-    // 4) answerOrder per question (перемешивание один раз на сессию)
-    final answerOrder = <String, List<int>>{};
-    for (final qid in finalPicked) {
-      answerOrder[qid] = _perm4(r);
-    }
-
-    return QuizSession(
-      sessionId: _newSessionId(seed),
-      cityId: args.cityId,
-      levelIndex: args.levelIndex,
-      questionCount: questionCount,
-      timePerQuestionSec: timePerQuestionSec,
-      questionIds: finalPicked,
-      seed: seed,
-      answerOrder: answerOrder,
-      startedAtMs: seed,
-      state: 'active',
-    );
   }
 }
 
@@ -487,11 +388,14 @@ class _QuizScreenState extends State<QuizScreen> {
   int _idx = 0;
   int _remainingSec = _QuizSessionFactory.timePerQuestionSec;
   Timer? _timer;
+  Timer? _autoNextTimer;
 
   _QState _state = _QState.awaitingAnswer;
   int? _selectedDisplayIndex; // 0..3
   int _questionStartedAtMs = 0;
   final List<QuizAnswerLog> _answersLog = [];
+  final Set<int> _disabledDisplayOptions = <int>{};
+  int _helperUsesRemaining = 1;
 
   // NEW: авто-переход после timeout, чтобы не дергать несколько раз
   bool _autoNextScheduled = false;
@@ -499,7 +403,7 @@ class _QuizScreenState extends State<QuizScreen> {
   // --- NEW: reward + persistence helpers (LocalOnly MVP) ---
   Future<Map<String, dynamic>> _readProfileSnapshot() async {
     final p = await SharedPreferences.getInstance();
-    final raw = p.getString('localStorage.profileSnapshot');
+    final raw = p.getString(StorageKeys.profileSnapshotJson);
     if (raw == null || raw.trim().isEmpty) {
       final now = DateTime.now().millisecondsSinceEpoch;
       final snap = <String, dynamic>{
@@ -511,7 +415,7 @@ class _QuizScreenState extends State<QuizScreen> {
         'roleProgress': {},
         'achievements': {},
       };
-      await p.setString('localStorage.profileSnapshot', jsonEncode({'profileSnapshot': snap}));
+      await p.setString(StorageKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snap}));
       return snap;
     }
     try {
@@ -526,7 +430,7 @@ class _QuizScreenState extends State<QuizScreen> {
 
   Future<void> _writeProfileSnapshot(Map<String, dynamic> snap) async {
     final p = await SharedPreferences.getInstance();
-    await p.setString('localStorage.profileSnapshot', jsonEncode({'profileSnapshot': snap}));
+    await p.setString(StorageKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snap}));
   }
 
   double _retryMultiplier(int attemptIndex) {
@@ -550,35 +454,127 @@ class _QuizScreenState extends State<QuizScreen> {
   }
 
   double _performanceMultiplier() {
-    // MVP-аппроксимация из дока:
-    // учитываем % правильных + серии + скорость
+    // Economy Formulas — DEFAULT (MVP)
     final correct = _answersLog.where((a) => a.isCorrect).length;
-    final accuracy = (_answersLog.isEmpty) ? 0.0 : (correct / _answersLog.length).clamp(0.0, 1.0);
+    final accuracy = (correct / 10.0).clamp(0.0, 1.0);
 
-    final streak = _maxCorrectStreak();
-    final streakScore = (_answersLog.isEmpty) ? 0.0 : (streak / _answersLog.length).clamp(0.0, 1.0);
+    double accuracyMultiplier;
+    if (accuracy < 0.5) {
+      accuracyMultiplier = 0.6;
+    } else if (accuracy < 0.7) {
+      accuracyMultiplier = 0.8;
+    } else if (accuracy < 0.9) {
+      accuracyMultiplier = 1.0;
+    } else if (accuracy < 1.0) {
+      accuracyMultiplier = 1.2;
+    } else {
+      accuracyMultiplier = 1.4;
+    }
 
     final avgMs = _answersLog.isEmpty
         ? (_QuizSessionFactory.timePerQuestionSec * 1000).toDouble()
         : _answersLog.map((e) => e.timeSpentMs).fold<int>(0, (a, b) => a + b) / _answersLog.length;
+    final avgSec = avgMs / 1000.0;
+    double speedBonus;
+    if (avgSec <= 5) {
+      speedBonus = 0.1;
+    } else if (avgSec <= 10) {
+      speedBonus = 0.05;
+    } else {
+      speedBonus = 0.0;
+    }
 
-    final speedScore = (1.0 - (avgMs / (_QuizSessionFactory.timePerQuestionSec * 1000))).clamp(0.0, 1.0);
+    final streak = _maxCorrectStreak();
+    final streakBonus = ((streak / 10.0) * 0.1).clamp(0.0, 0.1);
 
-    // базовый множитель: 0.8..1.8 (чтобы награды не прыгали слишком сильно)
-    final m = 0.8 + (0.8 * accuracy) + (0.15 * streakScore) + (0.25 * speedScore);
-    return m.clamp(0.6, 2.0);
+    final m = accuracyMultiplier + speedBonus + streakBonus;
+    return m.clamp(0.5, 1.5);
   }
 
-  double _roleMultiplier() {
-    // MVP: пока без влияния role-skill-tree на награду, но точка расширения здесь.
+  double _roleMultiplier(Map<String, dynamic> snap) {
+    final roleProgress = (snap['roleProgress'] is Map)
+        ? Map<String, dynamic>.from(snap['roleProgress'] as Map)
+        : <String, dynamic>{};
+    final activeRoleId = roleProgress['activeRoleId'] as String?;
+    final roles = (roleProgress['roles'] is Map)
+        ? Map<String, dynamic>.from(roleProgress['roles'] as Map)
+        : <String, dynamic>{};
+    if (activeRoleId == null || roles.isEmpty || roles[activeRoleId] is! Map) return 1.0;
+    final activeRole = Map<String, dynamic>.from(roles[activeRoleId] as Map);
+    final roleLevel = (activeRole['roleLevel'] as num?)?.toInt() ?? 0;
+
+    if (roleLevel >= 10) return 1.2;
+    if (roleLevel >= 5) return 1.15;
+    if (roleLevel > 0) return 1.1;
     return 1.0;
   }
 
   int _starsForCorrect(int correct) {
-    if (correct >= 10) return 3;
+    if (correct == 10) return 3;
     if (correct >= 8) return 2;
-    if (correct >= 6) return 1;
+    if (correct >= 5) return 1;
     return 0;
+  }
+
+  int _applyDailyXpBonus({
+    required Map<String, dynamic> snap,
+    required int stars,
+  }) {
+    final today = _todayKey();
+    final daily = (snap['daily'] is Map) ? Map<String, dynamic>.from(snap['daily'] as Map) : <String, dynamic>{};
+
+    if (daily['date'] != today) {
+      daily['date'] = today;
+      daily['progress'] = {
+        'levelsCompleted': 0,
+        'starsEarned': 0,
+        'levelsWith3Stars': 0,
+      };
+      daily['claimed'] = {
+        'daily1': false,
+        'daily2': false,
+        'daily3': false,
+      };
+    }
+
+    final progress = (daily['progress'] is Map)
+        ? Map<String, dynamic>.from(daily['progress'] as Map)
+        : <String, dynamic>{};
+    final claimed = (daily['claimed'] is Map)
+        ? Map<String, dynamic>.from(daily['claimed'] as Map)
+        : <String, dynamic>{};
+
+    progress['levelsCompleted'] = (progress['levelsCompleted'] as num? ?? 0).toInt() + 1;
+    progress['starsEarned'] = (progress['starsEarned'] as num? ?? 0).toInt() + stars;
+    if (stars == 3) {
+      progress['levelsWith3Stars'] = (progress['levelsWith3Stars'] as num? ?? 0).toInt() + 1;
+    }
+
+    int bonus = 0;
+    if (!(claimed['daily1'] == true) && (progress['levelsCompleted'] as num? ?? 0) >= 3) {
+      bonus += 150;
+      claimed['daily1'] = true;
+    }
+    if (!(claimed['daily2'] == true) && (progress['starsEarned'] as num? ?? 0) >= 6) {
+      bonus += 200;
+      claimed['daily2'] = true;
+    }
+    if (!(claimed['daily3'] == true) && (progress['levelsWith3Stars'] as num? ?? 0) >= 1) {
+      bonus += 150;
+      claimed['daily3'] = true;
+    }
+
+    daily['progress'] = progress;
+    daily['claimed'] = claimed;
+    snap['daily'] = daily;
+    return bonus;
+  }
+
+  String _todayKey() {
+    final now = DateTime.now();
+    final mm = now.month.toString().padLeft(2, '0');
+    final dd = now.day.toString().padLeft(2, '0');
+    return '${now.year}-$mm-$dd';
   }
 
   Future<void> _updateCountryProgressOnFinish({
@@ -628,14 +624,14 @@ class _QuizScreenState extends State<QuizScreen> {
       'plays': (prev['plays'] as num?)?.toInt() ?? 0,
     };
 
-    // пересчёт completionPct (ProgressRules.md): floor(sumStars/(10*3)*100) и 100% только при maxStars
+    // пересчёт completionPct (ProgressRules.md): floor(sumStars/(5*3)*100) и 100% только при maxStars
     int sumStars = 0;
-    for (int i = 1; i <= 10; i++) {
+    for (int i = 1; i <= 5; i++) {
       final node = levels['$i'];
       sumStars += (node is Map) ? ((node['bestStars'] as num?)?.toInt() ?? 0) : 0;
     }
-    sumStars = sumStars.clamp(0, 30);
-    final pct = (sumStars == 30) ? 100 : ((sumStars / 30.0) * 100.0).floor().clamp(0, 99);
+    sumStars = sumStars.clamp(0, 15);
+    final pct = (sumStars == 15) ? 100 : ((sumStars / 15.0) * 100.0).floor().clamp(0, 99);
 
     city['levels'] = levels;
     city['completionPct'] = pct;
@@ -668,7 +664,8 @@ class _QuizScreenState extends State<QuizScreen> {
     // NEW: авто-переход к следующему вопросу по правилу из дока
     if (_autoNextScheduled) return;
     _autoNextScheduled = true;
-    Future<void>.delayed(const Duration(milliseconds: 450), () async {
+    _autoNextTimer?.cancel();
+    _autoNextTimer = Timer(const Duration(milliseconds: 450), () async {
       if (!mounted) return;
       if (_state != _QState.answeredByTimeout) return;
       _autoNextScheduled = false;
@@ -686,36 +683,45 @@ class _QuizScreenState extends State<QuizScreen> {
     final totalTimeMs = _answersLog.isEmpty ? 0 : _answersLog.fold<int>(0, (a, b) => a + b.timeSpentMs);
 
     // --- NEW: rewards ---
-    const baseXp = 100;
-    const baseGold = 500;
+    final isFinalLevel = _args!.levelIndex == 5;
+    final baseXp = isFinalLevel ? 200 : 100;
+    const baseGold = 50;
 
-    final perfM = _performanceMultiplier();
-    final roleM = _roleMultiplier();
-    final retryM = _retryMultiplier(_args!.attemptIndex);
-
-    final finalXp = max(0, (baseXp * perfM * roleM * retryM).round());
-    final finalGold = max(0, (baseGold * perfM * roleM * retryM).round());
+    final stars = _starsForCorrect(correctCount);
+    final starBonusXp = (stars == 3) ? 20 : (stars == 2 ? 10 : 0);
+    final firstClearBonusXp = (_args!.attemptIndex == 0) ? (isFinalLevel ? 50 : 25) : 0;
+    final baseXpWithBonuses = baseXp + starBonusXp + firstClearBonusXp;
 
     // save economy/xp into profileSnapshot (LocalOnly)
     final snap = await _readProfileSnapshot();
+    final perfM = _performanceMultiplier();
+    final roleM = _roleMultiplier(snap);
+    final retryM = _retryMultiplier(_args!.attemptIndex);
+
+    final finalXpBase = max(0, (baseXpWithBonuses * perfM * roleM * retryM).floor());
+    final finalGold = max(0, (baseGold * perfM * roleM * retryM).floor());
     final economy = (snap['economy'] is Map) ? Map<String, dynamic>.from(snap['economy'] as Map) : <String, dynamic>{};
     final currentGold = (economy['gold'] as num?)?.toInt() ?? 0;
 
     economy['gold'] = currentGold + finalGold;
     snap['economy'] = economy;
 
-    // MVP XP: храним totalXp на корне + уровень как floor(xp/1000)+1
+    final dailyBonusXp = _applyDailyXpBonus(snap: snap, stars: stars);
+    final finalXp = finalXpBase + dailyBonusXp;
+
+    // XP/Level progression (table-based)
     final totalXp = (snap['xp'] as num?)?.toInt() ?? 0;
     final nextXp = totalXp + finalXp;
     snap['xp'] = nextXp;
-
-    final nextPlayerLevel = (nextXp ~/ 1000) + 1;
-    snap['playerLevel'] = nextPlayerLevel;
+    final prog = Leveling.computeFromTotalXp(nextXp);
+    snap['playerLevel'] = prog.level;
+    snap['xpInLevel'] = prog.xpInLevel;
+    snap['xpToNext'] = prog.xpToNext;
 
     // rank (MVP): простая шкала, без “pay-to-win”
-    snap['rank'] = (nextPlayerLevel >= 20)
+    snap['rank'] = (prog.level >= 20)
         ? 'Veteran'
-        : (nextPlayerLevel >= 10)
+        : (prog.level >= 10)
             ? 'Skilled'
             : 'Rookie';
 
@@ -748,7 +754,12 @@ class _QuizScreenState extends State<QuizScreen> {
         // NEW: возвращаем награды/множители (удобно для Results экрана)
         'reward': {
           'baseXp': baseXp,
+          'starBonusXp': starBonusXp,
+          'firstClearBonusXp': firstClearBonusXp,
+          'baseXpWithBonuses': baseXpWithBonuses,
           'baseGold': baseGold,
+          'finalXpBase': finalXpBase,
+          'dailyBonusXp': dailyBonusXp,
           'finalXp': finalXp,
           'finalGold': finalGold,
           'performanceMultiplier': perfM,
@@ -790,6 +801,7 @@ class _QuizScreenState extends State<QuizScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _autoNextTimer?.cancel();
     super.dispose();
   }
 
@@ -805,20 +817,7 @@ class _QuizScreenState extends State<QuizScreen> {
 
   Future<void> _init() async {
     // 10 вопросов на уровень (MVP)
-    List<QuestionDef> questions;
-    try {
-      questions = await _qbank.getLevelQuestions(
-        args: _args!,
-        questionsPerLevel: _QuizSessionFactory.questionCount,
-      );
-      if (questions.length < _QuizSessionFactory.questionCount) {
-        throw StateError('Not enough questions in bank');
-      }
-    } catch (_) {
-      questions = _buildFallbackPoolForCity(_args!.cityId)
-          .take(_QuizSessionFactory.questionCount)
-          .toList();
-    }
+    final questions = await _loadQuestionsWithRetry();
 
     final seed = DateTime.now().millisecondsSinceEpoch;
     final r = Random(seed);
@@ -845,17 +844,53 @@ class _QuizScreenState extends State<QuizScreen> {
       );
 
       _idx = 0;
+      _helperUsesRemaining = 1;
       _startQuestion();
     });
   }
 
+  Future<List<QuestionDef>> _loadQuestionsWithRetry() async {
+    Object? lastError;
+    StackTrace? lastStack;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        final questions = await _qbank.getLevelQuestions(
+          args: _args!,
+          questionsPerLevel: _QuizSessionFactory.questionCount,
+        );
+        if (questions.isEmpty) {
+          throw StateError('No questions in bank');
+        }
+        debugPrint('Loaded ${questions.length} questions for ${_args!.countryId}');
+        return questions;
+      } catch (e, st) {
+        lastError = e;
+        lastStack = st;
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+      }
+    }
+
+    if (lastError != null) {
+      debugPrint('Question bank load failed after retry: $lastError');
+      debugPrintStack(stackTrace: lastStack);
+    }
+
+    return _buildFallbackPoolForCity(_args!.cityId)
+        .take(_QuizSessionFactory.questionCount)
+        .toList();
+  }
+
   void _startQuestion() {
     _timer?.cancel();
+    _autoNextTimer?.cancel();
     _autoNextScheduled = false;
 
     _remainingSec = _QuizSessionFactory.timePerQuestionSec;
     _state = _QState.awaitingAnswer;
     _selectedDisplayIndex = null;
+    _disabledDisplayOptions.clear();
     _questionStartedAtMs = DateTime.now().millisecondsSinceEpoch;
 
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -905,6 +940,7 @@ class _QuizScreenState extends State<QuizScreen> {
 
   void _onSelect(int displayIndex) {
     if (_state != _QState.awaitingAnswer) return;
+    if (_disabledDisplayOptions.contains(displayIndex)) return;
 
     final q = _currentQuestion();
     final order = _orderFor(q);
@@ -927,6 +963,29 @@ class _QuizScreenState extends State<QuizScreen> {
     setState(() {
       _selectedDisplayIndex = displayIndex;
       _state = _QState.answered;
+    });
+  }
+
+  void _useHelperRemoveOneWrong() {
+    if (_state != _QState.awaitingAnswer) return;
+    if (_helperUsesRemaining <= 0) return;
+
+    final q = _currentQuestion();
+    final order = _orderFor(q);
+    final correctD = _correctDisplayIndex(q, order);
+
+    int? candidate;
+    for (int i = 0; i < 4; i++) {
+      if (i == correctD) continue;
+      if (_disabledDisplayOptions.contains(i)) continue;
+      candidate = i;
+      break;
+    }
+    if (candidate == null) return;
+
+    setState(() {
+      _disabledDisplayOptions.add(candidate!);
+      _helperUsesRemaining = max(0, _helperUsesRemaining - 1);
     });
   }
 
@@ -968,18 +1027,31 @@ class _QuizScreenState extends State<QuizScreen> {
       onPopInvoked: (_) => _openPause(),
       child: Scaffold(
         backgroundColor: const Color(0xFF0E0F12),
-        body: SafeArea(
-          child: Stack(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 66, 16, 16),
-                child: Column(
-                  children: [
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: Image.asset(
+                'assets/bg/quiz/background_${_args!.countryId}.png',
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
+            ),
+            Positioned.fill(
+              child: Container(color: const Color(0xFF0E0F12).withOpacity(0.35)),
+            ),
+            SafeArea(
+              child: Stack(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 66, 16, 16),
+                    child: Column(
+                      children: [
                     _QuestionCard(text: q.prompt),
                     const SizedBox(height: 12),
                     _AnswersGrid(
                       answers: List.generate(4, (d) => q.answers[order[d]].text),
                       enabled: !answered,
+                      disabled: _disabledDisplayOptions,
                       state: _state,
                       selected: _selectedDisplayIndex,
                       correct: correctD,
@@ -987,7 +1059,11 @@ class _QuizScreenState extends State<QuizScreen> {
                     ),
                     const SizedBox(height: 12),
 
-                    _HelperStub(enabled: !answered),
+                    _HelperStub(
+                      enabled: !answered,
+                      usesRemaining: _helperUsesRemaining,
+                      onTap: _useHelperRemoveOneWrong,
+                    ),
                     const SizedBox(height: 8),
 
                     AnimatedSwitcher(
@@ -1031,23 +1107,25 @@ class _QuizScreenState extends State<QuizScreen> {
                             )
                           : const SizedBox.shrink(key: ValueKey('next_empty')),
                     ),
-                  ],
-                ),
-              ),
+                      ],
+                    ),
+                  ),
 
-              Positioned(
-                left: 16,
-                right: 16,
-                top: 10,
-                child: _Hud(
-                  remainingSec: _remainingSec,
-                  index: _idx + 1,
-                  total: session.questionCount,
-                  onPause: _openPause,
-                ),
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    top: 10,
+                    child: _Hud(
+                      remainingSec: _remainingSec,
+                      index: _idx + 1,
+                      total: session.questionCount,
+                      onPause: _openPause,
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -1106,14 +1184,17 @@ class _QuestionCard extends StatelessWidget {
       height: 170,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF151822),
+        color: const Color(0xF2FFFFFF),
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: const Color(0x22FFFFFF)),
+        boxShadow: const [
+          BoxShadow(blurRadius: 18, offset: Offset(0, 10), color: Color(0x22000000)),
+        ],
       ),
       child: SingleChildScrollView(
         child: Text(
           text,
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
+          style: const TextStyle(color: Color(0xFF1C1F2A), fontWeight: FontWeight.w800, fontSize: 16),
         ),
       ),
     );
@@ -1123,6 +1204,7 @@ class _QuestionCard extends StatelessWidget {
 class _AnswersGrid extends StatelessWidget {
   final List<String> answers; // display order
   final bool enabled;
+  final Set<int> disabled;
   final _QState state;
   final int? selected;
   final int correct;
@@ -1131,6 +1213,7 @@ class _AnswersGrid extends StatelessWidget {
   const _AnswersGrid({
     required this.answers,
     required this.enabled,
+    required this.disabled,
     required this.state,
     required this.selected,
     required this.correct,
@@ -1140,12 +1223,12 @@ class _AnswersGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Color bgFor(int i) {
-      if (state == _QState.awaitingAnswer) return const Color(0xFF151822);
-      if (state == _QState.answeredByTimeout) return const Color(0xFF1B1E2B);
+      if (state == _QState.awaitingAnswer) return const Color(0xF2FFFFFF);
+      if (state == _QState.answeredByTimeout) return const Color(0xFFE9ECF5);
 
-      if (i == correct) return const Color(0xFF1E6B3A);
-      if (selected == i && selected != correct) return const Color(0xFF7A2430);
-      return const Color(0xFF1B1E2B);
+      if (i == correct) return const Color(0xFFDCF2E3);
+      if (selected == i && selected != correct) return const Color(0xFFF2D6D9);
+      return const Color(0xFFE9ECF5);
     }
 
     return GridView.builder(
@@ -1159,23 +1242,30 @@ class _AnswersGrid extends StatelessWidget {
         childAspectRatio: 2.1,
       ),
       itemBuilder: (_, i) {
+        final isDisabled = disabled.contains(i);
         return InkWell(
-          onTap: enabled ? () => onTap(i) : null,
+          onTap: (enabled && !isDisabled) ? () => onTap(i) : null,
           borderRadius: BorderRadius.circular(18),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: bgFor(i),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: const Color(0x22FFFFFF)),
-            ),
-            child: Center(
-              child: Text(
-                answers[i],
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
+          child: Opacity(
+            opacity: isDisabled ? 0.35 : 1,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: bgFor(i),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0x22000000)),
+                boxShadow: const [
+                  BoxShadow(blurRadius: 12, offset: Offset(0, 6), color: Color(0x14000000)),
+                ],
+              ),
+              child: Center(
+                child: Text(
+                  answers[i],
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Color(0xFF1C1F2A), fontWeight: FontWeight.w800),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
           ),
@@ -1187,23 +1277,38 @@ class _AnswersGrid extends StatelessWidget {
 
 class _HelperStub extends StatelessWidget {
   final bool enabled;
-  const _HelperStub({required this.enabled});
+  final int usesRemaining;
+  final VoidCallback onTap;
+
+  const _HelperStub({
+    required this.enabled,
+    required this.usesRemaining,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final canUse = enabled && usesRemaining > 0;
     return Opacity(
       opacity: enabled ? 1 : 0.4,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: const Color(0xFF151822),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0x22FFFFFF)),
-        ),
-        child: const Text(
-          'Role Helper (TODO)',
-          style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w800),
+      child: InkWell(
+        onTap: canUse ? onTap : null,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xF2FFFFFF),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0x22000000)),
+            boxShadow: const [
+              BoxShadow(blurRadius: 12, offset: Offset(0, 6), color: Color(0x14000000)),
+            ],
+          ),
+          child: Text(
+            'Helper: убрать 1 неверный ответ ($usesRemaining)',
+            style: const TextStyle(color: Color(0xFF1C1F2A), fontWeight: FontWeight.w800),
+          ),
         ),
       ),
     );
@@ -1221,12 +1326,15 @@ class _FactBlock extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFF151822),
+        color: const Color(0xF2FFFFFF),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0x22FFFFFF)),
+        border: Border.all(color: const Color(0x22000000)),
+        boxShadow: const [
+          BoxShadow(blurRadius: 12, offset: Offset(0, 6), color: Color(0x14000000)),
+        ],
       ),
       child: SingleChildScrollView(
-        child: Text(text, style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700)),
+        child: Text(text, style: const TextStyle(color: Color(0xFF1C1F2A), fontWeight: FontWeight.w700)),
       ),
     );
   }

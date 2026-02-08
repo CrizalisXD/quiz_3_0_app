@@ -5,12 +5,9 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// ------------------------------------------------------------
-/// AppState (AppStateRules.md): запрет открытия во время Quiz
-/// ------------------------------------------------------------
-enum AppState { idle, quizActive, results }
-
-final appStateProvider = StateProvider<AppState>((ref) => AppState.idle);
+import 'package:quiz_3_0_app/core/app_state.dart';
+import 'package:quiz_3_0_app/core/storage_keys.dart';
+import 'package:quiz_3_0_app/core/widgets/app_back_button.dart';
 
 /// ------------------------------------------------------------
 /// Character gate (Role skill tree screen.md): нельзя без персонажа
@@ -470,6 +467,8 @@ class RoleSkillTreeController extends StateNotifier<AsyncValue<RoleProgress>> {
     required String roleId,
     required String pathId,
     required SkillDef skill,
+    required int playerLevel,
+    required int requiredLevel,
   }) async {
     final rp = state.valueOrNull;
     if (rp == null) return 'Progress not loaded';
@@ -480,9 +479,9 @@ class RoleSkillTreeController extends StateNotifier<AsyncValue<RoleProgress>> {
     final currentTier = roleProg.tierOf(pathId, skill.skillId);
     if (currentTier >= 4) return 'Умение уже на максимуме';
 
-    // Unlock gates:
-    final lockReason = _lockReason(def, roleProg.roleLevel, pathId, currentTier + 1);
-    if (lockReason != null) return lockReason;
+    if (playerLevel < requiredLevel) {
+      return 'Открывается на уровне $requiredLevel';
+    }
 
     final nextTier = currentTier + 1;
 
@@ -503,27 +502,10 @@ class RoleSkillTreeController extends StateNotifier<AsyncValue<RoleProgress>> {
     return null; // ok
   }
 
-  String? _lockReason(SkillTreeDef def, int roleLevel, String pathId, int upgradingToTier) {
-    // Path unlock
-    if (pathId == 'B' && roleLevel < (def.unlockMilestones['pathB_unlock_at'] ?? 20)) {
-      return 'Открывается на уровне роли ${def.unlockMilestones['pathB_unlock_at'] ?? 20}';
-    }
-    if (pathId == 'C' && roleLevel < (def.unlockMilestones['pathC_unlock_at'] ?? 30)) {
-      return 'Открывается на уровне роли ${def.unlockMilestones['pathC_unlock_at'] ?? 30}';
-    }
-
-    // Tier gating
-    if (upgradingToTier >= 3 && roleLevel < (def.unlockMilestones['tier3_upgrades_at'] ?? 40)) {
-      return 'Tier 3 доступен на уровне роли ${def.unlockMilestones['tier3_upgrades_at'] ?? 40}';
-    }
-    if (upgradingToTier >= 4 && roleLevel < (def.unlockMilestones['tier4_upgrades_at'] ?? 50)) {
-      return 'Tier 4 доступен на уровне роли ${def.unlockMilestones['tier4_upgrades_at'] ?? 50}';
-    }
-    return null;
-  }
 }
 
 final selectedRoleForViewingProvider = StateProvider<String?>((ref) => null);
+final selectedPathForViewingProvider = StateProvider<String>((ref) => 'A');
 
 final roleSkillTreeControllerProvider =
     StateNotifierProvider<RoleSkillTreeController, AsyncValue<RoleProgress>>((ref) {
@@ -549,6 +531,32 @@ final roleSkillTreeControllerProvider =
 /// ------------------------------------------------------------
 /// UI
 /// ------------------------------------------------------------
+const int _kSkillTreeGateLevel = 1;
+const List<int> _kSkillMilestones = [7, 12, 18];
+
+Future<int> _readPlayerLevel() async {
+  final prefs = await SharedPreferences.getInstance();
+  final raw = prefs.getString(StorageKeys.profileSnapshotJson);
+  if (raw == null || raw.trim().isEmpty) return 1;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is Map && decoded['profileSnapshot'] is Map) {
+      final snap = Map<String, dynamic>.from(decoded['profileSnapshot'] as Map);
+      return (snap['playerLevel'] as num?)?.toInt() ?? 1;
+    }
+    if (decoded is Map) {
+      final snap = Map<String, dynamic>.from(decoded);
+      return (snap['playerLevel'] as num?)?.toInt() ?? 1;
+    }
+  } catch (_) {}
+  return 1;
+}
+
+int _requiredLevelForIndex(int index) {
+  if (index <= 0) return _kSkillMilestones[0];
+  if (index == 1) return _kSkillMilestones[1];
+  return _kSkillMilestones[2];
+}
 class RoleSkillTreeScreen extends ConsumerWidget {
   const RoleSkillTreeScreen({super.key});
 
@@ -572,7 +580,7 @@ class RoleSkillTreeScreen extends ConsumerWidget {
       return Scaffold(
         appBar: AppBar(
           title: const Text('Навыки роли'),
-          leading: BackButton(onPressed: () => Navigator.of(context).maybePop()),
+          leading: AppBackButton(onTap: () => Navigator.of(context).maybePop()),
         ),
         body: Center(
           child: Padding(
@@ -642,38 +650,100 @@ class _RoleSkillTreeLoaded extends ConsumerWidget {
         final roleDef = def.roleById(viewingRoleId);
         final roleProg = rp.roles[viewingRoleId] ?? rp.roles[safeActive] ?? rp.roles.values.first;
 
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Навыки роли'),
-            leading: BackButton(onPressed: () => Navigator.of(context).maybePop()),
-            actions: [
-              IconButton(
-                tooltip: 'Информация',
-                onPressed: () => _showRoleInfo(context, roleDef),
-                icon: const Icon(Icons.info_outline),
+        return FutureBuilder<int>(
+          future: _readPlayerLevel(),
+          builder: (context, snapshot) {
+            final playerLevel = snapshot.data ?? 1;
+            if (playerLevel < _kSkillTreeGateLevel) {
+              return Scaffold(
+                backgroundColor: const Color(0xFFF6F7FB),
+                body: SafeArea(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'Таланты доступны с 7 уровня',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+                          ),
+                          const SizedBox(height: 8),
+                          Text('Ваш уровень: $playerLevel'),
+                          const SizedBox(height: 16),
+                          ElevatedButton(
+                            onPressed: () => Navigator.of(context).maybePop(),
+                            child: const Text('Закрыть'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            PathDef pickPath(String id) {
+              return roleDef.paths.firstWhere(
+                (p) => p.pathId == id,
+                orElse: () => roleDef.paths.isNotEmpty ? roleDef.paths.first : PathDef(pathId: id, name: 'Path $id', skills: []),
+              );
+            }
+
+            final pathA = pickPath('A');
+            final pathB = pickPath('B');
+            final pathC = pickPath('C');
+
+            return Scaffold(
+              backgroundColor: const Color(0xFFF3F4F8),
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    _topHeader(
+                      context: context,
+                      roleDef: roleDef,
+                      onInfo: () => _showRoleInfo(context, roleDef),
+                    ),
+                    const SizedBox(height: 8),
+                    _roleSelector(ref, rp, viewingRoleId),
+                    const SizedBox(height: 8),
+                    _skillPointsPill(points: roleProg.skillPoints),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Container(
+                          padding: const EdgeInsets.fromLTRB(12, 14, 12, 16),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE9F1FA),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: const Color(0x22000000)),
+                          ),
+                          child: _skillTreeAllPaths(
+                            context: context,
+                            ref: ref,
+                            def: def,
+                            roleDef: roleDef,
+                            roleProg: roleProg,
+                            playerLevel: playerLevel,
+                            pathA: pathA,
+                            pathB: pathB,
+                            pathC: pathC,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    if (playerLevel < _kSkillMilestones.first)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 10),
+                        child: Text('Таланты будут доступны на 7 уровне', style: TextStyle(color: Colors.black54)),
+                      ),
+                  ],
+                ),
               ),
-            ],
-          ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-            children: [
-              _roleSelector(ref, rp, viewingRoleId),
-              const SizedBox(height: 12),
-              _roleSummaryCard(roleDef: roleDef, roleProg: roleProg, cap: def.roleLevelCap),
-              const SizedBox(height: 12),
-              _skillPointsCard(points: roleProg.skillPoints),
-              const SizedBox(height: 16),
-              _skillTreeGrid(
-                context: context,
-                ref: ref,
-                def: def,
-                roleDef: roleDef,
-                roleProg: roleProg,
-              ),
-              const SizedBox(height: 16),
-              _bottomActions(context, ref, viewingRoleId),
-            ],
-          ),
+            );
+          },
         );
       },
       loading: () => const Scaffold(body: Center(child: CircularProgressIndicator())),
@@ -701,113 +771,347 @@ class _RoleSkillTreeLoaded extends ConsumerWidget {
     );
   }
 
-  Widget _roleSummaryCard({required RoleDef roleDef, required SingleRoleProgress roleProg, required int cap}) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _topHeader({
+    required BuildContext context,
+    required RoleDef roleDef,
+    required VoidCallback onInfo,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF6B89B7),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
           children: [
-            Text(roleDef.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            Text(roleDef.fantasy, maxLines: 2, overflow: TextOverflow.ellipsis),
-            const SizedBox(height: 10),
-            Text('Role Level: ${roleProg.roleLevel} / $cap'),
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF3FA),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Image.asset(
+                  _roleIconAsset(roleDef.roleId),
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Icon(Icons.person_outline),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Инфо', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                  SizedBox(height: 2),
+                  Text('Таланты', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16)),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Информация',
+              onPressed: onInfo,
+              icon: const Icon(Icons.info_outline, color: Colors.white),
+            ),
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: const Color(0xFFD65B5B),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.close, size: 18, color: Colors.white),
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _skillPointsCard({required int points}) {
-    return Card(
-      child: ListTile(
-        title: const Text('Очки навыков'),
-        subtitle: const Text('Очки выдаются за рост уровня роли и достижения'),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.auto_awesome, size: 18),
-            const SizedBox(width: 6),
-            Text('$points', style: const TextStyle(fontWeight: FontWeight.w700)),
-          ],
-        ),
+  String _roleIconAsset(String roleId) => 'assets/roles/$roleId.png';
+
+  Widget _skillPointsPill({required int points}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0x22000000)),
+        boxShadow: const [
+          BoxShadow(blurRadius: 8, offset: Offset(0, 4), color: Color(0x12000000)),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.auto_awesome, size: 18),
+          const SizedBox(width: 6),
+          Text('Очки навыков: $points', style: const TextStyle(fontWeight: FontWeight.w700)),
+        ],
       ),
     );
   }
 
-  Widget _skillTreeGrid({
+  Widget _skillTreeAllPaths({
     required BuildContext context,
     required WidgetRef ref,
     required SkillTreeDef def,
     required RoleDef roleDef,
     required SingleRoleProgress roleProg,
+    required int playerLevel,
+    required PathDef pathA,
+    required PathDef pathB,
+    required PathDef pathC,
   }) {
-    // 3 колонки: Path A/B/C, каждая из 3 узлов (2 passive + 1 active)
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: roleDef.paths.map((path) {
-        final lockedPathReason = _pathLockedReason(def, roleProg.roleLevel, path.pathId);
-        final pathLocked = lockedPathReason != null;
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      itemCount: _kSkillMilestones.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 16),
+      itemBuilder: (_, i) {
+        final requiredLevel = _requiredLevelForIndex(i);
+        final skillA = (i < pathA.skills.length) ? pathA.skills[i] : null;
+        final skillB = (i < pathB.skills.length) ? pathB.skills[i] : null;
+        final skillC = (i < pathC.skills.length) ? pathC.skills[i] : null;
 
-        return Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Column(
-              children: [
-                Text(path.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                for (int i = 0; i < path.skills.length; i++) ...[
-                  _SkillNode(
-                    def: def,
-                    roleProg: roleProg,
-                    pathId: path.pathId,
-                    skill: path.skills[i],
-                    pathLockedReason: lockedPathReason,
-                    onTap: () => _openSkillSheet(
-                      context: context,
-                      ref: ref,
-                      def: def,
-                      roleDef: roleDef,
-                      roleProg: roleProg,
-                      pathId: path.pathId,
-                      skill: path.skills[i],
-                      pathLockedReason: lockedPathReason,
-                    ),
-                  ),
-                  if (i < path.skills.length - 1) ...[
-                    const SizedBox(height: 6),
-                    _connectorLine(enabled: !pathLocked),
-                    const SizedBox(height: 6),
-                  ],
-                ],
-              ],
-            ),
-          ),
+        return _skillLevelRowAll(
+          context: context,
+          ref: ref,
+          def: def,
+          roleDef: roleDef,
+          roleProg: roleProg,
+          playerLevel: playerLevel,
+          requiredLevel: requiredLevel,
+          pathA: pathA,
+          pathB: pathB,
+          pathC: pathC,
+          skillA: skillA,
+          skillB: skillB,
+          skillC: skillC,
         );
-      }).toList(),
+      },
     );
   }
 
-  Widget _connectorLine({required bool enabled}) {
-    return Container(
-      height: 18,
-      width: 2,
-      decoration: BoxDecoration(
-        color: enabled ? Colors.black54 : Colors.black26,
-        borderRadius: BorderRadius.circular(2),
+  Widget _skillLevelRowAll({
+    required BuildContext context,
+    required WidgetRef ref,
+    required SkillTreeDef def,
+    required RoleDef roleDef,
+    required SingleRoleProgress roleProg,
+    required int playerLevel,
+    required int requiredLevel,
+    required PathDef pathA,
+    required PathDef pathB,
+    required PathDef pathC,
+    required SkillDef? skillA,
+    required SkillDef? skillB,
+    required SkillDef? skillC,
+  }) {
+    Widget buildNode(PathDef pathDef, SkillDef? skill, {double size = 56}) {
+      if (skill == null) {
+        return const SizedBox(width: 120, height: 80);
+      }
+      final tier = roleProg.tierOf(pathDef.pathId, skill.skillId);
+      final locked = playerLevel < requiredLevel;
+      final active = !locked && tier > 0;
+      final upgraded = !locked && tier > 1;
+      final available = !locked && tier == 0;
+      return _talentNode(
+        context: context,
+        ref: ref,
+        def: def,
+        roleDef: roleDef,
+        roleProg: roleProg,
+        pathDef: pathDef,
+        skill: skill,
+        playerLevel: playerLevel,
+        requiredLevel: requiredLevel,
+        locked: locked,
+        active: active,
+        upgraded: upgraded,
+        available: available,
+        size: size,
+      );
+    }
+
+    final nodeA = buildNode(pathA, skillA, size: 56);
+    final nodeB = buildNode(pathB, skillB, size: 56);
+    final nodeC = buildNode(pathC, skillC, size: 56);
+
+    return SizedBox(
+      height: 140,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Align(
+            alignment: Alignment.center,
+            child: Container(width: 3, height: 120, color: const Color(0x33000000)),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(width: 42, height: 2, color: const Color(0x33000000)),
+                  ),
+                ),
+                const SizedBox(width: 70),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(width: 42, height: 2, color: const Color(0x33000000)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Row(
+            children: [
+              Expanded(child: Center(child: nodeA)),
+              Expanded(child: Center(child: nodeB)),
+              Expanded(child: Center(child: nodeC)),
+            ],
+          ),
+          Positioned(
+            top: 6,
+            child: _hexLevelMarker(level: requiredLevel, reached: playerLevel >= requiredLevel),
+          ),
+        ],
       ),
     );
   }
 
-  String? _pathLockedReason(SkillTreeDef def, int roleLevel, String pathId) {
-    if (pathId == 'B' && roleLevel < (def.unlockMilestones['pathB_unlock_at'] ?? 20)) {
-      return 'Открывается на уровне роли ${def.unlockMilestones['pathB_unlock_at'] ?? 20}';
+  Widget _talentNode({
+    required BuildContext context,
+    required WidgetRef ref,
+    required SkillTreeDef def,
+    required RoleDef roleDef,
+    required SingleRoleProgress roleProg,
+    required PathDef pathDef,
+    required SkillDef? skill,
+    required int playerLevel,
+    required int requiredLevel,
+    required bool locked,
+    required bool active,
+    required bool upgraded,
+    required bool available,
+    double size = 56,
+  }) {
+    if (skill == null) {
+      return const SizedBox(width: 120, height: 80);
     }
-    if (pathId == 'C' && roleLevel < (def.unlockMilestones['pathC_unlock_at'] ?? 30)) {
-      return 'Открывается на уровне роли ${def.unlockMilestones['pathC_unlock_at'] ?? 30}';
-    }
-    return null;
+
+    final color = locked
+        ? const Color(0xFFD0D2D8)
+        : upgraded
+            ? const Color(0xFF9BC9FF)
+            : active
+                ? const Color(0xFF9FE7B3)
+                : const Color(0xFFE7ECF4);
+
+    final borderColor = locked ? const Color(0xFFB7BBC3) : const Color(0xFF7B808C);
+    final icon = locked
+        ? Icons.lock_outline
+        : (skill.type == 'active' ? Icons.bolt_rounded : Icons.shield_rounded);
+
+    return InkWell(
+      onTap: () => _openSkillSheet(
+        context: context,
+        ref: ref,
+        def: def,
+        roleDef: roleDef,
+        roleProg: roleProg,
+        pathId: pathDef.pathId,
+        skill: skill,
+        playerLevel: playerLevel,
+        requiredLevel: requiredLevel,
+      ),
+      borderRadius: BorderRadius.circular(18),
+      child: SizedBox(
+        width: 110,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Stack(
+              children: [
+                Container(
+                  width: size,
+                  height: size,
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: borderColor, width: 1.2),
+                    boxShadow: const [
+                      BoxShadow(blurRadius: 10, offset: Offset(0, 6), color: Color(0x16000000)),
+                    ],
+                  ),
+                  child: Icon(icon, size: size * 0.48, color: locked ? Colors.white : const Color(0xFF1C1F2A)),
+                ),
+                if (locked)
+                  Positioned(
+                    right: -2,
+                    top: -2,
+                    child: Container(
+                      width: 18,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFB7BBC3),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: Colors.white, width: 1),
+                      ),
+                      child: const Icon(Icons.lock, size: 10, color: Colors.white),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              skill.name,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: locked ? Colors.black45 : Colors.black87,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            if (available) const SizedBox(height: 2),
+            if (available)
+              const Text('Доступно', style: TextStyle(fontSize: 10, color: Colors.black45)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _hexLevelMarker({required int level, required bool reached}) {
+    return ClipPath(
+      clipper: _HexClipper(),
+      child: Container(
+        width: 46,
+        height: 46,
+        color: reached ? const Color(0xFF1C1F2A) : const Color(0xFFB8B8B8),
+        child: Center(
+          child: Text(
+            '$level',
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900),
+          ),
+        ),
+      ),
+    );
   }
 
   void _showRoleInfo(BuildContext context, RoleDef roleDef) {
@@ -837,17 +1141,17 @@ class _RoleSkillTreeLoaded extends ConsumerWidget {
     required SingleRoleProgress roleProg,
     required String pathId,
     required SkillDef skill,
-    required String? pathLockedReason,
+    required int playerLevel,
+    required int requiredLevel,
   }) {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (_) {
         final currentTier = roleProg.tierOf(pathId, skill.skillId);
-        final nextTier = (currentTier + 1).clamp(1, 4);
         final isMaxed = currentTier >= 4;
 
-        final lockReason = pathLockedReason ?? _tierLockedReason(def, roleProg.roleLevel, nextTier);
+        final lockReason = playerLevel < requiredLevel ? 'Открывается на уровне $requiredLevel' : null;
         final canUpgrade = !isMaxed && lockReason == null && roleProg.skillPoints > 0;
 
         return Padding(
@@ -888,6 +1192,8 @@ class _RoleSkillTreeLoaded extends ConsumerWidget {
                                 roleId: roleId,
                                 pathId: pathId,
                                 skill: skill,
+                                playerLevel: playerLevel,
+                                requiredLevel: requiredLevel,
                               );
 
                               if (context.mounted) {
@@ -899,7 +1205,7 @@ class _RoleSkillTreeLoaded extends ConsumerWidget {
                               }
                             }
                           : null,
-                      child: Text(isMaxed ? 'Maxed' : 'Улучшить (1 очко)'),
+                      child: Text(isMaxed ? 'Макс' : (lockReason != null ? 'Недоступно' : 'Улучшить (1 очко)')),
                     ),
                   ),
                 ],
@@ -909,16 +1215,6 @@ class _RoleSkillTreeLoaded extends ConsumerWidget {
         );
       },
     );
-  }
-
-  String? _tierLockedReason(SkillTreeDef def, int roleLevel, int upgradingToTier) {
-    if (upgradingToTier >= 3 && roleLevel < (def.unlockMilestones['tier3_upgrades_at'] ?? 40)) {
-      return 'Tier 3 доступен на уровне роли ${def.unlockMilestones['tier3_upgrades_at'] ?? 40}';
-    }
-    if (upgradingToTier >= 4 && roleLevel < (def.unlockMilestones['tier4_upgrades_at'] ?? 50)) {
-      return 'Tier 4 доступен на уровне роли ${def.unlockMilestones['tier4_upgrades_at'] ?? 50}';
-    }
-    return null;
   }
 
   Widget _tiersList(SkillDef skill, int currentTier) {
@@ -947,103 +1243,24 @@ class _RoleSkillTreeLoaded extends ConsumerWidget {
     if (entries.length == 1) return '${entries[0].key}: ${entries[0].value}';
     return entries.map((e) => '${e.key}: ${e.value}').join(', ');
   }
-
-  Widget _bottomActions(BuildContext context, WidgetRef ref, String viewingRoleId) {
-    return SafeArea(
-      top: false,
-      child: Row(
-        children: [
-          Expanded(
-            child: OutlinedButton(
-              onPressed: () async {
-                final ok = await _confirm(context, 'Сбросить навыки этой роли? Очки будут возвращены.');
-                if (!ok) return;
-                await ref.read(roleSkillTreeControllerProvider.notifier).respecRole(viewingRoleId);
-              },
-              child: const Text('Сбросить навыки'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<bool> _confirm(BuildContext context, String text) async {
-    final res = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Подтверждение'),
-        content: Text(text),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
-          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Сбросить')),
-        ],
-      ),
-    );
-    return res ?? false;
-  }
 }
 
-class _SkillNode extends StatelessWidget {
-  final SkillTreeDef def;
-  final SingleRoleProgress roleProg;
-  final String pathId;
-  final SkillDef skill;
-  final String? pathLockedReason;
-  final VoidCallback onTap;
-
-  const _SkillNode({
-    required this.def,
-    required this.roleProg,
-    required this.pathId,
-    required this.skill,
-    required this.pathLockedReason,
-    required this.onTap,
-  });
+class _HexClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size size) {
+    final w = size.width;
+    final h = size.height;
+    final dx = w * 0.2;
+    return Path()
+      ..moveTo(dx, 0)
+      ..lineTo(w - dx, 0)
+      ..lineTo(w, h / 2)
+      ..lineTo(w - dx, h)
+      ..lineTo(dx, h)
+      ..lineTo(0, h / 2)
+      ..close();
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final currentTier = roleProg.tierOf(pathId, skill.skillId);
-    final isMaxed = currentTier >= 4;
-
-    final lockedByPath = pathLockedReason != null;
-    final lockedByTier = _tierLocked(def, roleProg.roleLevel, currentTier == 0 ? 1 : currentTier);
-    final locked = lockedByPath || lockedByTier;
-
-    final bg = locked ? Colors.black12 : Colors.white;
-    final border = isMaxed ? Colors.amber : (locked ? Colors.black26 : Colors.black54);
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(40),
-      onTap: () => onTap(),
-      child: Container(
-        height: 84,
-        width: 84,
-        decoration: BoxDecoration(
-          color: bg,
-          shape: BoxShape.circle,
-          border: Border.all(color: border, width: 2),
-        ),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(skill.type == 'active' ? Icons.flash_on : Icons.circle, size: 20, color: Colors.black87),
-              const SizedBox(height: 6),
-              Text(
-                locked ? '🔒' : 'Tier $currentTier',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  bool _tierLocked(SkillTreeDef def, int roleLevel, int tier) {
-    if (tier >= 3 && roleLevel < (def.unlockMilestones['tier3_upgrades_at'] ?? 40)) return true;
-    if (tier >= 4 && roleLevel < (def.unlockMilestones['tier4_upgrades_at'] ?? 50)) return true;
-    return false;
-  }
+  bool shouldReclip(covariant CustomClipper<Path> oldClipper) => false;
 }

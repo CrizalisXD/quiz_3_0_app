@@ -1,9 +1,14 @@
 import 'dart:convert';
-import 'dart:math';
 
+import 'package:bcrypt/bcrypt.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:quiz_3_0_app/core/storage_keys.dart';
+import 'package:quiz_3_0_app/core/secure_session_store.dart';
 
 /// =======================
 /// ROUTES
@@ -16,22 +21,11 @@ class AppRoutes {
 }
 
 /// =======================
-/// STORAGE KEYS
-/// =======================
-class LocalKeys {
-  static const sessionJson = 'localStorage.session';
-  static const profileSnapshotJson = 'localStorage.profileSnapshot';
-
-  /// List<{ email, passHash, salt, createdAt }>
-  static const accountsJson = 'localStorage.accounts';
-}
-
-/// =======================
 /// DATA
 /// =======================
 class LocalAccountEntry {
   final String email; // normalized lower-case
-  final String passHash; // sha256(salt:password)
+  final String passHash; // bcrypt hash (legacy: sha256(salt:password))
   final String salt;
   final int createdAtMs;
 
@@ -51,13 +45,30 @@ class LocalAccountEntry {
 
   static LocalAccountEntry? fromJson(dynamic raw) {
     if (raw is! Map) return null;
-    final m = Map<String, dynamic>.from(raw as Map);
+    final m = Map<String, dynamic>.from(raw);
     final email = m['email'];
     final passHash = m['passHash'];
     final salt = m['salt'];
     final createdAt = m['createdAt'];
-    if (email is! String || passHash is! String || salt is! String || createdAt is! int) return null;
-    return LocalAccountEntry(email: email, passHash: passHash, salt: salt, createdAtMs: createdAt);
+    if (email is! String || passHash is! String || createdAt is! int) return null;
+    return LocalAccountEntry(
+      email: email,
+      passHash: passHash,
+      salt: salt is String ? salt : '',
+      createdAtMs: createdAt,
+    );
+  }
+
+  LocalAccountEntry copyWith({
+    String? passHash,
+    String? salt,
+  }) {
+    return LocalAccountEntry(
+      email: email,
+      passHash: passHash ?? this.passHash,
+      salt: salt ?? this.salt,
+      createdAtMs: createdAtMs,
+    );
   }
 }
 
@@ -102,10 +113,11 @@ class SessionModel {
 /// =======================
 class LocalAuthDb {
   Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
+  final SecureSessionStore _sessionStore = const SecureSessionStore();
 
   Future<List<LocalAccountEntry>> readAccounts() async {
     final p = await _prefs;
-    final s = p.getString(LocalKeys.accountsJson);
+    final s = p.getString(StorageKeys.accountsJson);
     if (s == null || s.isEmpty) return [];
     try {
       final raw = jsonDecode(s);
@@ -119,7 +131,7 @@ class LocalAuthDb {
   Future<void> writeAccounts(List<LocalAccountEntry> accounts) async {
     final p = await _prefs;
     await p.setString(
-      LocalKeys.accountsJson,
+      StorageKeys.accountsJson,
       jsonEncode(accounts.map((e) => e.toJson()).toList()),
     );
   }
@@ -135,14 +147,32 @@ class LocalAuthDb {
     await writeAccounts(list);
   }
 
+  Future<LocalAccountEntry?> findAccount(String normalizedEmail) async {
+    final list = await readAccounts();
+    for (final entry in list) {
+      if (entry.email == normalizedEmail) return entry;
+    }
+    return null;
+  }
+
+  Future<void> updateAccount(LocalAccountEntry entry) async {
+    final list = await readAccounts();
+    for (int i = 0; i < list.length; i++) {
+      if (list[i].email == entry.email) {
+        list[i] = entry;
+        await writeAccounts(list);
+        return;
+      }
+    }
+  }
+
   Future<void> writeSession(SessionModel session) async {
-    final p = await _prefs;
-    await p.setString(LocalKeys.sessionJson, jsonEncode({'session': session.toJson()}));
+    await _sessionStore.writeSessionJson(jsonEncode({'session': session.toJson()}));
   }
 
   Future<void> ensureProfileSnapshotInitialized() async {
     final p = await _prefs;
-    final existing = p.getString(LocalKeys.profileSnapshotJson);
+    final existing = p.getString(StorageKeys.profileSnapshotJson);
     if (existing != null && existing.isNotEmpty) return;
 
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -158,148 +188,156 @@ class LocalAuthDb {
       }
     };
 
-    await p.setString(LocalKeys.profileSnapshotJson, jsonEncode(snapshot));
+    await p.setString(StorageKeys.profileSnapshotJson, jsonEncode(snapshot));
   }
 }
+
+String _sha256(String s) => sha256.convert(utf8.encode(s)).toString();
 
 /// =======================
 /// UI
 /// =======================
 enum RegisterUiState { idle, loading }
 
-class RegistrationScreen extends StatefulWidget {
-  final String? initialEmail;
-  const RegistrationScreen({super.key, this.initialEmail});
+enum _RegistrationRedirect { createCharacter }
 
-  @override
-  State<RegistrationScreen> createState() => _RegistrationScreenState();
-}
+class RegistrationViewState {
+  final RegisterUiState uiState;
+  final String email;
+  final String password;
+  final String repeat;
+  final String? emailError;
+  final String? passError;
+  final String? repeatError;
+  final String? topError;
+  final bool obscure1;
+  final bool obscure2;
 
-class _RegistrationScreenState extends State<RegistrationScreen> {
-  final _db = LocalAuthDb();
+  const RegistrationViewState({
+    this.uiState = RegisterUiState.idle,
+    this.email = '',
+    this.password = '',
+    this.repeat = '',
+    this.emailError,
+    this.passError,
+    this.repeatError,
+    this.topError,
+    this.obscure1 = true,
+    this.obscure2 = true,
+  });
 
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-  final _repeat = TextEditingController();
+  bool get busy => uiState == RegisterUiState.loading;
 
-  bool _obscure1 = true;
-  bool _obscure2 = true;
-
-  RegisterUiState _state = RegisterUiState.idle;
-
-  String? _emailError;
-  String? _passError;
-  String? _repeatError;
-  String? _topError;
-
-  bool get _busy => _state == RegisterUiState.loading;
-
-  @override
-  void initState() {
-    super.initState();
-    final initial = widget.initialEmail?.trim();
-    if (initial != null && initial.isNotEmpty) _email.text = initial;
-
-    _email.addListener(_revalidate);
-    _password.addListener(_revalidate);
-    _repeat.addListener(_revalidate);
-    _revalidate();
+  bool get canSubmit {
+    final emailOk = _isValidEmail(email);
+    final passOk = _isStrongEnoughPassword(password);
+    return !busy && email.isNotEmpty && emailOk && password.isNotEmpty && passOk && repeat == password;
   }
 
-  @override
-  void dispose() {
-    _email.dispose();
-    _password.dispose();
-    _repeat.dispose();
-    super.dispose();
+  RegistrationViewState copyWith({
+    RegisterUiState? uiState,
+    String? email,
+    String? password,
+    String? repeat,
+    String? emailError,
+    String? passError,
+    String? repeatError,
+    String? topError,
+    bool? obscure1,
+    bool? obscure2,
+  }) {
+    return RegistrationViewState(
+      uiState: uiState ?? this.uiState,
+      email: email ?? this.email,
+      password: password ?? this.password,
+      repeat: repeat ?? this.repeat,
+      emailError: emailError,
+      passError: passError,
+      repeatError: repeatError,
+      topError: topError,
+      obscure1: obscure1 ?? this.obscure1,
+      obscure2: obscure2 ?? this.obscure2,
+    );
   }
 
-  String _normalizeEmail(String s) => s.trim().toLowerCase();
-  bool _isValidEmail(String s) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(s);
+  static bool _isValidEmail(String s) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(s);
 
-  bool _isStrongEnoughPassword(String s) {
+  static bool _isStrongEnoughPassword(String s) {
     if (s.length < 8) return false;
     return RegExp(r'[A-Za-z]').hasMatch(s) && RegExp(r'\d').hasMatch(s);
   }
+}
+
+class RegistrationController extends StateNotifier<RegistrationViewState> {
+  final LocalAuthDb _db;
+
+  RegistrationController({required LocalAuthDb db})
+      : _db = db,
+        super(const RegistrationViewState());
+
+  void setEmail(String v) {
+    state = state.copyWith(email: v.trim().toLowerCase());
+    _revalidate();
+  }
+
+  void setPassword(String v) {
+    state = state.copyWith(password: v);
+    _revalidate();
+  }
+
+  void setRepeat(String v) {
+    state = state.copyWith(repeat: v);
+    _revalidate();
+  }
+
+  void toggleObscure1() => state = state.copyWith(obscure1: !state.obscure1);
+  void toggleObscure2() => state = state.copyWith(obscure2: !state.obscure2);
 
   void _revalidate() {
-    if (!mounted || _busy) return;
+    if (state.busy) return;
+    final emailOk = RegistrationViewState._isValidEmail(state.email);
+    final passOk = RegistrationViewState._isStrongEnoughPassword(state.password);
+    final repOk = state.repeat.isNotEmpty && state.repeat == state.password;
 
-    final email = _normalizeEmail(_email.text);
-    final pass = _password.text;
-    final rep = _repeat.text;
-
-    final emailOk = email.isNotEmpty && _isValidEmail(email);
-    final passOk = pass.isNotEmpty && _isStrongEnoughPassword(pass);
-    final repOk = rep.isNotEmpty && rep == pass;
-
-    setState(() {
-      _topError = null;
-      _emailError = (email.isEmpty || emailOk) ? null : 'Введите корректный email';
-      _passError = (pass.isEmpty || passOk) ? null : 'Пароль: минимум 8 символов, буквы и цифры';
-      _repeatError = (rep.isEmpty || repOk) ? null : 'Пароли не совпадают';
-    });
+    state = state.copyWith(
+      topError: null,
+      emailError: (state.email.isEmpty || emailOk) ? null : 'Введите корректный email',
+      passError: (state.password.isEmpty || passOk) ? null : 'Пароль: минимум 8 символов, буквы и цифры',
+      repeatError: (state.repeat.isEmpty || repOk) ? null : 'Пароли не совпадают',
+    );
   }
 
-  bool get _canSubmit {
-    final email = _normalizeEmail(_email.text);
-    final pass = _password.text;
-    final rep = _repeat.text;
-
-    return !_busy &&
-        email.isNotEmpty &&
-        _isValidEmail(email) &&
-        pass.isNotEmpty &&
-        _isStrongEnoughPassword(pass) &&
-        rep == pass;
-  }
-
-  String _randomSalt() {
-    final r = Random.secure();
-    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    return List.generate(16, (_) => chars[r.nextInt(chars.length)]).join();
-  }
-
-  String _sha256(String s) => sha256.convert(utf8.encode(s)).toString();
-
-  Future<void> _onSubmit() async {
-    if (!_canSubmit) return;
-
-    setState(() {
-      _state = RegisterUiState.loading;
-      _topError = null;
-      _emailError = null;
-      _passError = null;
-      _repeatError = null;
-    });
-
-    final email = _normalizeEmail(_email.text);
-    final pass = _password.text;
+  Future<_RegistrationRedirect?> submit() async {
+    if (!state.canSubmit) return null;
+    state = state.copyWith(
+      uiState: RegisterUiState.loading,
+      topError: null,
+      emailError: null,
+      passError: null,
+      repeatError: null,
+    );
 
     try {
-      final exists = await _db.emailExists(email);
-      if (!mounted) return;
-
+      final exists = await _db.emailExists(state.email);
       if (exists) {
-        setState(() {
-          _state = RegisterUiState.idle;
-          _emailError = 'Почта уже зарегистрирована';
-        });
-        return;
+        state = state.copyWith(
+          uiState: RegisterUiState.idle,
+          emailError: 'Почта уже зарегистрирована',
+        );
+        return null;
       }
 
       final now = DateTime.now().millisecondsSinceEpoch;
-      final salt = _randomSalt();
-      final passHash = _sha256('$salt:$pass');
+      final passHash = BCrypt.hashpw(state.password, BCrypt.gensalt());
 
       await _db.addAccount(LocalAccountEntry(
-        email: email,
+        email: state.email,
         passHash: passHash,
-        salt: salt,
+        salt: '',
         createdAtMs: now,
       ));
 
-      final localProfileId = 'lp_${_sha256('$email:$now').substring(0, 12)}';
+      final localProfileId = 'lp_${_sha256('${state.email}:$now').substring(0, 12)}';
 
       await _db.writeSession(SessionModel(
         accountType: 'linked_local',
@@ -314,25 +352,76 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       ));
 
       await _db.ensureProfileSnapshotInitialized();
-
-      if (!mounted) return;
-      Navigator.of(context).pushNamedAndRemoveUntil(AppRoutes.createCharacter, (r) => false);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _state = RegisterUiState.idle;
-        _topError = 'Ошибка регистрации. Попробуйте ещё раз.';
-      });
+      state = state.copyWith(uiState: RegisterUiState.idle);
+      return _RegistrationRedirect.createCharacter;
+    } catch (e, st) {
+      debugPrint('Registration failed: $e');
+      debugPrintStack(stackTrace: st);
+      state = state.copyWith(
+        uiState: RegisterUiState.idle,
+        topError: 'Ошибка регистрации. Попробуйте ещё раз.',
+      );
+      return null;
     }
+  }
+}
+
+final registrationControllerProvider =
+    StateNotifierProvider<RegistrationController, RegistrationViewState>((ref) {
+  return RegistrationController(db: LocalAuthDb());
+});
+
+class RegistrationScreen extends ConsumerStatefulWidget {
+  final String? initialEmail;
+  const RegistrationScreen({super.key, this.initialEmail});
+
+  @override
+  ConsumerState<RegistrationScreen> createState() => _RegistrationScreenState();
+}
+
+class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _repeat = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialEmail?.trim();
+    if (initial != null && initial.isNotEmpty) {
+      _email.text = initial;
+      ref.read(registrationControllerProvider.notifier).setEmail(initial);
+    }
+
+    _email.addListener(() => ref.read(registrationControllerProvider.notifier).setEmail(_email.text));
+    _password.addListener(() => ref.read(registrationControllerProvider.notifier).setPassword(_password.text));
+    _repeat.addListener(() => ref.read(registrationControllerProvider.notifier).setRepeat(_repeat.text));
+  }
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    _repeat.dispose();
+    super.dispose();
+  }
+
+  Future<void> _onSubmit() async {
+    final redirect = await ref.read(registrationControllerProvider.notifier).submit();
+    if (!mounted || redirect == null) return;
+    Navigator.of(context).pushNamedAndRemoveUntil(AppRoutes.createCharacter, (r) => false);
   }
 
   void _goLogin() {
-    if (_busy) return;
+    final vm = ref.read(registrationControllerProvider);
+    if (vm.busy) return;
     Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
+    final vm = ref.watch(registrationControllerProvider);
+    final ctrl = ref.read(registrationControllerProvider.notifier);
     return Scaffold(
       backgroundColor: const Color(0xFF0E0F12),
       body: SafeArea(
@@ -347,46 +436,49 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   children: [
                     const Text('Регистрация', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Colors.white)),
                     const SizedBox(height: 10),
-                    if (_topError != null) ...[
-                      _InfoText(_topError!),
+                    if (vm.topError != null) ...[
+                      _InfoText(vm.topError!),
                       const SizedBox(height: 10),
                     ],
                     _Field(
                       label: 'Email',
                       controller: _email,
-                      enabled: !_busy,
+                      enabled: !vm.busy,
                       keyboardType: TextInputType.emailAddress,
-                      errorText: _emailError,
+                      errorText: vm.emailError,
                     ),
                     const SizedBox(height: 10),
                     _Field(
                       label: 'Пароль',
                       controller: _password,
-                      enabled: !_busy,
-                      obscure: _obscure1,
-                      errorText: _passError,
+                      enabled: !vm.busy,
+                      obscure: vm.obscure1,
+                      errorText: vm.passError,
                       suffix: IconButton(
-                        onPressed: _busy ? null : () => setState(() => _obscure1 = !_obscure1),
-                        icon: Icon(_obscure1 ? Icons.visibility_off : Icons.visibility, color: Colors.white70),
+                        onPressed: vm.busy ? null : ctrl.toggleObscure1,
+                        icon: Icon(vm.obscure1 ? Icons.visibility_off : Icons.visibility, color: Colors.white70),
                       ),
                     ),
                     const SizedBox(height: 10),
                     _Field(
                       label: 'Повторить пароль',
                       controller: _repeat,
-                      enabled: !_busy,
-                      obscure: _obscure2,
-                      errorText: _repeatError,
+                      enabled: !vm.busy,
+                      obscure: vm.obscure2,
+                      errorText: vm.repeatError,
                       suffix: IconButton(
-                        onPressed: _busy ? null : () => setState(() => _obscure2 = !_obscure2),
-                        icon: Icon(_obscure2 ? Icons.visibility_off : Icons.visibility, color: Colors.white70),
+                        onPressed: vm.busy ? null : ctrl.toggleObscure2,
+                        icon: Icon(vm.obscure2 ? Icons.visibility_off : Icons.visibility, color: Colors.white70),
                       ),
                     ),
                     const SizedBox(height: 14),
-                    _PrimaryButton(text: _busy ? 'Создаём…' : 'Создать аккаунт', onTap: _canSubmit ? _onSubmit : null),
+                    _PrimaryButton(
+                      text: vm.busy ? 'Создаём…' : 'Создать аккаунт',
+                      onTap: vm.canSubmit ? _onSubmit : null,
+                    ),
                     const SizedBox(height: 14),
                     GestureDetector(
-                      onTap: _busy ? null : _goLogin,
+                      onTap: vm.busy ? null : _goLogin,
                       child: const Text(
                         'Уже есть аккаунт? Войти',
                         style: TextStyle(
@@ -397,7 +489,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                         ),
                       ),
                     ),
-                    if (_busy) ...[
+                    if (vm.busy) ...[
                       const SizedBox(height: 14),
                       const _InlineLoader(text: 'Проверяем и создаём аккаунт…'),
                     ],

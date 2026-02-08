@@ -3,20 +3,13 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:quiz_3_0_app/core/storage_keys.dart';
 /// ============
 /// ROUTES (см. "Общая схема маршрутов")
 /// ============
 class AppRoutes {
   static const home = '/home';
   static const createCharacter = '/create-character';
-}
-
-/// ============
-/// LocalStorage keys (SyncPolicy_LocalOnly.md)
-/// ============
-class LocalKeys {
-  static const profileSnapshotJson = 'localStorage.profileSnapshot';
-  static const characterDraftJson = 'localStorage.characterDraft';
 }
 
 /// ============
@@ -47,7 +40,7 @@ class LocalProfileStore {
 
   Future<Map<String, dynamic>> readSnapshot() async {
     final p = await _prefs;
-    final raw = p.getString(LocalKeys.profileSnapshotJson);
+    final raw = p.getString(StorageKeys.profileSnapshotJson);
     if (raw == null || raw.isEmpty) {
       // создаём минимальный snapshot по SyncPolicy_LocalOnly.md
       final now = DateTime.now().millisecondsSinceEpoch;
@@ -60,7 +53,7 @@ class LocalProfileStore {
         'roleProgress': {},
         'achievements': {},
       };
-      await p.setString(LocalKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snap}));
+      await p.setString(StorageKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snap}));
       return snap;
     }
 
@@ -74,7 +67,7 @@ class LocalProfileStore {
 
   Future<void> writeSnapshot(Map<String, dynamic> snapshot) async {
     final p = await _prefs;
-    await p.setString(LocalKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snapshot}));
+    await p.setString(StorageKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snapshot}));
   }
 
   Future<bool> hasCharacter() async {
@@ -87,12 +80,12 @@ class LocalProfileStore {
 
   Future<void> writeDraft(Map<String, dynamic> draft) async {
     final p = await _prefs;
-    await p.setString(LocalKeys.characterDraftJson, jsonEncode(draft));
+    await p.setString(StorageKeys.characterDraftJson, jsonEncode(draft));
   }
 
   Future<Map<String, dynamic>?> readDraft() async {
     final p = await _prefs;
-    final s = p.getString(LocalKeys.characterDraftJson);
+    final s = p.getString(StorageKeys.characterDraftJson);
     if (s == null || s.isEmpty) return null;
     try {
       final d = jsonDecode(s);
@@ -105,7 +98,7 @@ class LocalProfileStore {
 
   Future<void> clearDraft() async {
     final p = await _prefs;
-    await p.remove(LocalKeys.characterDraftJson);
+    await p.remove(StorageKeys.characterDraftJson);
   }
 }
 

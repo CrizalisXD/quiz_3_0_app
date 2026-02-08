@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:quiz_3_0_app/core/storage_keys.dart';
 class ShopScreen extends StatefulWidget {
   static const routeName = '/shop';
 
@@ -64,16 +65,12 @@ class ShopScreenArgs {
 /// -------------------------
 /// Local snapshot (MVP local-only)
 /// -------------------------
-class _LocalKeys {
-  static const profileSnapshotJson = 'localStorage.profileSnapshot';
-}
-
 class _ShopSnapshotStore {
   Future<SharedPreferences> get _prefs async => SharedPreferences.getInstance();
 
   Future<Map<String, dynamic>> readSnapshot() async {
     final p = await _prefs;
-    final raw = p.getString(_LocalKeys.profileSnapshotJson);
+    final raw = p.getString(StorageKeys.profileSnapshotJson);
     if (raw == null || raw.isEmpty) {
       final now = DateTime.now().millisecondsSinceEpoch;
       final snap = <String, dynamic>{
@@ -85,7 +82,7 @@ class _ShopSnapshotStore {
         'roleProgress': {},
         'achievements': {},
       };
-      await p.setString(_LocalKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snap}));
+      await p.setString(StorageKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snap}));
       return snap;
     }
 
@@ -99,7 +96,7 @@ class _ShopSnapshotStore {
 
   Future<void> writeSnapshot(Map<String, dynamic> snapshot) async {
     final p = await _prefs;
-    await p.setString(_LocalKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snapshot}));
+    await p.setString(StorageKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snapshot}));
   }
 
   Map<String, dynamic> recomputeEnergy(Map<String, dynamic> energy, int nowMs) {
@@ -506,7 +503,14 @@ class _TopHeader extends StatelessWidget {
         children: [
           _Pressable(
             onTap: onBack,
-            child: const _IconCapsule(icon: Icons.arrow_back),
+            child: const _IconCapsule(
+              child: Image(
+                image: AssetImage('assets/ui/buttons/back.png'),
+                width: 22,
+                height: 22,
+                fit: BoxFit.contain,
+              ),
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -517,7 +521,7 @@ class _TopHeader extends StatelessWidget {
           ),
           _Pressable(
             onTap: onSettings,
-            child: const _IconCapsule(icon: Icons.settings),
+            child: const _IconCapsule(child: Icon(Icons.settings, color: Colors.white70)),
           ),
         ],
       ),
@@ -526,8 +530,8 @@ class _TopHeader extends StatelessWidget {
 }
 
 class _IconCapsule extends StatelessWidget {
-  final IconData icon;
-  const _IconCapsule({required this.icon});
+  final Widget child;
+  const _IconCapsule({required this.child});
 
   @override
   Widget build(BuildContext context) {
@@ -539,7 +543,7 @@ class _IconCapsule extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: const Color(0x22FFFFFF)),
       ),
-      child: Icon(icon, color: Colors.white70),
+      child: Center(child: child),
     );
   }
 }

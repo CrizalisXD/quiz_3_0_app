@@ -4,18 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// -----------------------------
-/// AppState (из AppStateRules.md)
-/// -----------------------------
-enum AppState {
-  idle,
-  quizActive,
-  results,
-}
-
-/// В вашем проекте это, вероятно, уже есть.
-/// Здесь — минимальный провайдер-стаб, чтобы SettingsScreen умел блокироваться в quiz_active.
-final appStateProvider = StateProvider<AppState>((ref) => AppState.idle);
+import 'package:quiz_3_0_app/core/app_state.dart';
+import 'package:quiz_3_0_app/core/widgets/app_back_button.dart';
 
 /// -----------------------------
 /// Settings contract (Data contracts.md)
@@ -389,8 +379,8 @@ class SettingsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings'),
-        leading: BackButton(
-          onPressed: () => Navigator.of(context).maybePop(),
+        leading: AppBackButton(
+          onTap: () => Navigator.of(context).maybePop(),
         ),
       ),
       body: settingsAsync.when(

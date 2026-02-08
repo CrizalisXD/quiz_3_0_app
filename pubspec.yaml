@@ -11,6 +11,8 @@ dependencies:
   shared_preferences: ^2.2.3
   crypto: ^3.0.3
   flutter_riverpod: ^2.5.1
+  bcrypt: ^1.2.0
+  flutter_secure_storage: ^10.0.0
 
 dev_dependencies:
   flutter_test:
@@ -30,6 +32,13 @@ flutter:
     - assets/ui/avatars/
     - assets/ui/countries/
     - assets/ui/cities/
+    - assets/ui/cities/japan/
+    - assets/ui/levels/
+    - assets/ui/levels/japan/tokyo/
+    - assets/ui/levels/japan/kyoto/
+    - assets/ui/levels/japan/sapporo/
+    - assets/ui/levels/japan/osaka/
+    - assets/ui/levels/japan/hiroshima/
     - assets/bg/level/
     - assets/bg/quiz/
     - assets/bg/cities/
@@ -51,9 +60,9 @@ flutter_native_splash:
   android: true
   ios: true
   web: false
-  background_image: assets/logo/background_splash.png
+  color: "#E6F7F5"
   image: assets/logo/logo_game.png
   android_12:
     color: "#E6F7F5"
-    image: assets/logo/logo_game.png
+    image: assets/logo/logo_game_android12.png
     android_gravity: center

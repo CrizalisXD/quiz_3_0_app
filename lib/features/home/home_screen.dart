@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart'; // +++ ADD (для debugPrint/assert)
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:quiz_3_0_app/core/leveling.dart';
+import 'package:quiz_3_0_app/core/storage_keys.dart';
 /// =======================
 /// ROUTES (см. "Общая схема маршрутов")
 /// =======================
@@ -16,13 +18,6 @@ class AppRoutes {
 }
 
 /// =======================
-/// STORAGE KEYS (SyncPolicy_LocalOnly.md)
-/// =======================
-class LocalKeys {
-  static const profileSnapshotJson = 'localStorage.profileSnapshot';
-}
-
-/// =======================
 /// Content (MVP) — можно заменить на ваш AssetsIndex/manifest
 /// =======================
 class CountryDef {
@@ -30,7 +25,7 @@ class CountryDef {
   final String name;
   final String artAsset;     // большой арт карточки
   final String heroTag;      // Hero tag
-  final List<String> cityIds; // 5 городов * 10 уровней = 50
+  final List<String> cityIds; // 5 городов * 5 уровней = 25
 
   const CountryDef({
     required this.countryId,
@@ -47,7 +42,7 @@ const _countriesMvp = <CountryDef>[
     name: 'Япония',
     artAsset: 'assets/ui/countries/japan.png', // FIX: было japan_card.png
     heroTag: 'countryHero_japan',
-    cityIds: ['japan_city_01', 'japan_city_02', 'japan_city_03', 'japan_city_04', 'japan_city_05'],
+    cityIds: ['japan_tokyo_1', 'japan_kyoto_2', 'japan_sapporo_3', 'japan_osaka', 'japan_hiroshima_5'],
   ),
   CountryDef(
     countryId: 'egypt',
@@ -85,7 +80,8 @@ const _countriesMvp = <CountryDef>[
 class CityScreenArgs {
   final String countryId;
   final String countryName;
-  final String countryArtAsset;
+  final String countryArtAsset; // background for City screen
+  final String headerArtAsset; // hero image from selected card
   final String heroTag;
 
   // NEW: чтобы CityScreen мог строить 5 карточек городов и считать прогресс/анлок по их id
@@ -95,6 +91,7 @@ class CityScreenArgs {
     required this.countryId,
     required this.countryName,
     required this.countryArtAsset,
+    required this.headerArtAsset,
     required this.heroTag,
     this.cityIds = const [],
   });
@@ -120,7 +117,7 @@ class LocalSnapshotStore {
 
   Future<Map<String, dynamic>> readSnapshot() async {
     final p = await _prefs;
-    final raw = p.getString(LocalKeys.profileSnapshotJson);
+    final raw = p.getString(StorageKeys.profileSnapshotJson);
     if (raw == null || raw.isEmpty) {
       // минимальный snapshot (как в docs)
       final now = DateTime.now().millisecondsSinceEpoch;
@@ -133,7 +130,7 @@ class LocalSnapshotStore {
         'roleProgress': {},
         'achievements': {},
       };
-      await p.setString(LocalKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snap}));
+      await p.setString(StorageKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snap}));
       return Map<String, dynamic>.from(snap);
     }
 
@@ -183,7 +180,7 @@ class LocalSnapshotStore {
     return (regenRateSec - into).clamp(0, regenRateSec);
   }
 
-  /// progress.cities[cityId].levels["1".."10"].bestStars
+  /// progress.cities[cityId].levels["1".."5"].bestStars
   int cityEarnedStars(Map<String, dynamic> snapshot, String cityId) {
     final progress = snapshot['progress'];
     if (progress is! Map) return 0;
@@ -195,7 +192,7 @@ class LocalSnapshotStore {
     if (levels is! Map) return 0;
 
     int sum = 0;
-    for (int i = 1; i <= 10; i++) {
+    for (int i = 1; i <= 5; i++) {
       final node = levels['$i'];
       if (node is Map) {
         sum += ((node['bestStars'] as num?)?.toInt() ?? 0);
@@ -216,7 +213,7 @@ class LocalSnapshotStore {
       if (city is! Map) return false;
       final levels = city['levels'];
       if (levels is! Map) return false;
-      for (int i = 1; i <= 10; i++) {
+      for (int i = 1; i <= 5; i++) {
         final node = levels['$i'];
         final s = (node is Map) ? ((node['bestStars'] as num?)?.toInt() ?? 0) : 0;
         if (s < 1) return false;
@@ -225,7 +222,7 @@ class LocalSnapshotStore {
     return true;
   }
 
-  /// earnedStarsCountry = Σ bestStars(level) по всем 50 уровням
+    /// earnedStarsCountry = Σ bestStars(level) по всем 25 уровням
   int countryEarnedStars(Map<String, dynamic> snapshot, CountryDef country) {
     int sum = 0;
     for (final cityId in country.cityIds) {
@@ -309,11 +306,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
       CityScreenArgs(
         countryId: c.countryId,
         countryName: c.name,
-        countryArtAsset: c.artAsset,
+        countryArtAsset: _cityHeaderAssetForCountry(c.countryId),
+        headerArtAsset: c.artAsset,
         heroTag: c.heroTag,
         cityIds: c.cityIds, // NEW
       ),
     );
+  }
+
+  String _cityHeaderAssetForCountry(String countryId) {
+    return 'assets/bg/cities/cities_$countryId.png';
   }
 
   void _snack(String text) {
@@ -350,6 +352,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     // playerLevel/rank: в доке есть, но в snapshot может не быть — fallback
     final playerLevel = (snap['playerLevel'] as num?)?.toInt() ?? 1;
     final rank = (snap['rank'] as String?) ?? 'Rookie';
+    final totalXp = (snap['xp'] as num?)?.toInt() ?? 0;
+    int? xpInLevel = (snap['xpInLevel'] as num?)?.toInt();
+    int? xpToNext = (snap['xpToNext'] as num?)?.toInt();
+    if (xpInLevel == null || xpToNext == null) {
+      final prog = Leveling.computeFromTotalXp(totalXp);
+      xpInLevel = prog.xpInLevel;
+      xpToNext = prog.xpToNext;
+    }
+    final xpInLevelVal = xpInLevel;
+    final xpToNextVal = xpToNext;
+    final xpProgress = xpToNextVal > 0 ? (xpInLevelVal / xpToNextVal).clamp(0.0, 1.0) : 1.0;
 
     final avatarId = character['avatarId'] as String?;
     final name = (character['name'] as String?) ?? 'Игрок';
@@ -387,7 +400,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                 snap: false,
                 elevation: 0,
                 backgroundColor: Colors.transparent, // FIX: иначе верх перекрывается цветом
-                toolbarHeight: 108,
+                toolbarHeight: 150,
                 automaticallyImplyLeading: false,
                 flexibleSpace: SafeArea(
                   bottom: false,
@@ -398,6 +411,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                       name: name,
                       playerLevel: playerLevel,
                       rank: rank,
+                      xpInLevel: xpInLevelVal,
+                      xpToNext: xpToNextVal,
+                      xpProgress: xpProgress,
                       gold: gold,
                       gems: gems,
                       energyCur: energyCur,
@@ -413,7 +429,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
               ),
 
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 110), // место под BottomBar
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 124), // место под BottomBar
                 sliver: SliverList.separated(
                   itemCount: _countriesMvp.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 12),
@@ -422,7 +438,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                     final unlocked = _isCountryUnlocked(i, snap);
 
                     final earnedStars = _store.countryEarnedStars(snap, c);
-                    const maxStars = 150; // 50*3
+                    const maxStars = 75; // 25*3
                     final pct = ((earnedStars / maxStars) * 100).floor().clamp(0, 100);
                     final completed = pct >= 100;
 
@@ -466,6 +482,9 @@ class _TopBar extends StatelessWidget {
   final String name;
   final int playerLevel;
   final String rank;
+  final int xpInLevel;
+  final int xpToNext;
+  final double xpProgress;
   final int gold;
   final int gems;
   final int energyCur;
@@ -482,6 +501,9 @@ class _TopBar extends StatelessWidget {
     required this.name,
     required this.playerLevel,
     required this.rank,
+    required this.xpInLevel,
+    required this.xpToNext,
+    required this.xpProgress,
     required this.gold,
     required this.gems,
     required this.energyCur,
@@ -493,172 +515,207 @@ class _TopBar extends StatelessWidget {
     required this.onTapSettings,
   });
 
-  String _fmtMmSs(int sec) {
-    final m = (sec ~/ 60).toString().padLeft(2, '0');
-    final s = (sec % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
-
   @override
   Widget build(BuildContext context) {
-    final energyRatio = energyMax == 0 ? 0.0 : (energyCur / energyMax).clamp(0.0, 1.0);
-
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: const Color(0xFF151822),
+        color: const Color(0xFF111522),
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: const Color(0x22FFFFFF)),
         boxShadow: const [
-          BoxShadow(blurRadius: 18, offset: Offset(0, 10), color: Color(0x66000000)),
+          BoxShadow(blurRadius: 16, offset: Offset(0, 8), color: Color(0x66000000)),
         ],
       ),
-      child: Row(
+      child: Column(
         children: [
-          // Левая часть (фиксированная)
-          _Capsule(
-            onTap: null,
-            child: Row(
-              children: [
-                _AvatarCircle(asset: avatarAsset),
-                const SizedBox(width: 8),
-                Text(
-                  name,
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          _Capsule(
-            onTap: null,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('Lv $playerLevel', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
-                Text(rank, style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 11)),
-              ],
-            ),
-          ),
-
-          const SizedBox(width: 8),
-
-          // Центр (скроллится), чтобы справа всегда влезала кнопка настроек
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              child: Row(
-                children: [
-                  _Capsule(
-                    onTap: onTapGold,
-                    child: Row(
-                      children: [
-                        const _PngOrIcon(
-                          asset: _kIconGold,
-                          fallback: Icons.monetization_on,
-                          size: 18,
-                          color: Color(0xFFFFD66B),
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const ClampingScrollPhysics(),
+                  child: Row(
+                    children: [
+                      _TopSegment(
+                        onTap: onTapGems,
+                        child: Row(
+                          children: [
+                            const _PngOrIcon(
+                              asset: _kIconGems,
+                              fallback: Icons.diamond,
+                              size: 16,
+                              color: Color(0xFFB9A6FF),
+                            ),
+                            const SizedBox(width: 6),
+                            Text('$gems',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
+                          ],
                         ),
-                        const SizedBox(width: 6),
-                        Text('$gold', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  _Capsule(
-                    onTap: onTapGems,
-                    child: Row(
-                      children: [
-                        const _PngOrIcon(
-                          asset: _kIconGems,
-                          fallback: Icons.diamond,
-                          size: 18,
-                          color: Color(0xFFB9A6FF),
+                      ),
+                      const SizedBox(width: 6),
+                      _PlusChip(onTap: onTapGems),
+                      const SizedBox(width: 8),
+                      _TopSegment(
+                        onTap: onTapGold,
+                        child: Row(
+                          children: [
+                            const _PngOrIcon(
+                              asset: _kIconGold,
+                              fallback: Icons.monetization_on,
+                              size: 16,
+                              color: Color(0xFFFFD66B),
+                            ),
+                            const SizedBox(width: 6),
+                            Text('$gold',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
+                          ],
                         ),
-                        const SizedBox(width: 6),
-                        Text('$gems', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  _Capsule(
-                    onTap: onTapEnergy,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
+                      ),
+                      const SizedBox(width: 6),
+                      _PlusChip(onTap: onTapGold),
+                      const SizedBox(width: 8),
+                      _TopSegment(
+                        onTap: onTapEnergy,
+                        child: Row(
                           children: [
                             const _PngOrIcon(
                               asset: _kIconEnergy,
                               fallback: Icons.bolt,
-                              size: 18,
+                              size: 16,
                               color: Color(0xFF7FFFD4),
                             ),
                             const SizedBox(width: 6),
                             Text(
                               '$energyCur/$energyMax',
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900),
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 4),
-                        SizedBox(
-                          width: 64,
-                          height: 6,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: Stack(
-                              children: [
-                                Container(color: const Color(0xFF0F1320)),
-                                FractionallySizedBox(
-                                  widthFactor: energyRatio,
-                                  child: Container(color: const Color(0xFF7F5CFF)),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (energyCur < energyMax) ...[
-                          const SizedBox(height: 3),
-                          Text(
-                            _fmtMmSs(energyRemainingSec),
-                            style: const TextStyle(color: Colors.white54, fontWeight: FontWeight.w800, fontSize: 10),
-                          ),
-                        ],
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 6),
+                      _PlusChip(onTap: onTapEnergy),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
-          ),
-
-          const SizedBox(width: 10),
-
-          // Правая часть (фиксированная)
-          InkWell(
-            onTap: onTapSettings,
-            borderRadius: BorderRadius.circular(14),
-            child: Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: const Color(0xFF0F1320),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0x22FFFFFF)),
-              ),
-              child: const Center(
-                child: _PngOrIcon(
+              const SizedBox(width: 8),
+              _TopSegment(
+                onTap: onTapSettings,
+                child: const _PngOrIcon(
                   asset: _kIconSettings,
                   fallback: Icons.settings,
                   size: 20,
                   color: Colors.white70,
                 ),
               ),
-            ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              _TopSegment(
+                onTap: null,
+                child: Row(
+                  children: [
+                    _AvatarCircle(asset: avatarAsset),
+                    const SizedBox(width: 8),
+                    Text(
+                      name,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              _TopSegment(
+                onTap: null,
+                child: Row(
+                  children: [
+                    Text('Lv $playerLevel',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12)),
+                    const SizedBox(width: 6),
+                    Text(rank, style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 11)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  children: [
+                    Text(
+                      xpToNext > 0 ? 'XP $xpInLevel / $xpToNext' : 'XP MAX',
+                      style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 11),
+                    ),
+                    const SizedBox(height: 4),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: LinearProgressIndicator(
+                        value: xpProgress,
+                        minHeight: 5,
+                        backgroundColor: const Color(0x22FFFFFF),
+                        valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF9BD4FF)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _TopSegment extends StatelessWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+
+  const _TopSegment({required this.child, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0F1320),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0x22FFFFFF)),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _PlusChip extends StatelessWidget {
+  final VoidCallback onTap;
+  const _PlusChip({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: 26,
+        height: 26,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1B1F2E),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0x22FFFFFF)),
+        ),
+        child: const Center(
+          child: Icon(Icons.add, size: 16, color: Colors.white),
+        ),
       ),
     );
   }
@@ -679,34 +736,6 @@ class _AvatarCircle extends StatelessWidget {
             ? const Icon(Icons.person, color: Colors.white70, size: 18)
             : Image.asset(asset!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.person, color: Colors.white70, size: 18)),
       ),
-    );
-  }
-}
-
-class _Capsule extends StatelessWidget {
-  final VoidCallback? onTap;
-  final Widget child;
-
-  const _Capsule({required this.onTap, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    final content = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0F1320),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0x22FFFFFF)),
-      ),
-      child: child,
-    );
-
-    if (onTap == null) return content;
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: content,
     );
   }
 }
@@ -750,26 +779,37 @@ class _CountryCardState extends State<_CountryCard> {
       child: AnimatedScale(
         duration: const Duration(milliseconds: 110),
         scale: _pressed ? 0.98 : 1.0,
-        child: Hero(
-          tag: widget.heroTag,
-          child: ClipRRect(
-            borderRadius: radius,
-            child: Stack(
-              children: [
-                AspectRatio(
-                  aspectRatio: 3.2,
-                  child: Image.asset(
-                    widget.artAsset,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) {
-                      assert(() {
-                        debugPrint('Missing asset (country card art): ${widget.artAsset}');
-                        return true;
-                      }());
-                      return Container(color: const Color(0xFF1B1E2B));
-                    },
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Stack(
+            children: [
+              AspectRatio(
+                aspectRatio: 3.2,
+                child: Hero(
+                  tag: widget.heroTag,
+                  flightShuttleBuilder: (context, animation, direction, fromContext, toContext) {
+                    final heroChild = direction == HeroFlightDirection.push ? fromContext.widget : toContext.widget;
+                    return Material(
+                      type: MaterialType.transparency,
+                      child: heroChild,
+                    );
+                  },
+                  child: ClipRRect(
+                    borderRadius: radius,
+                    child: Image.asset(
+                      widget.artAsset,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) {
+                        assert(() {
+                          debugPrint('Missing asset (country card art): ${widget.artAsset}');
+                          return true;
+                        }());
+                        return Container(color: const Color(0xFF1B1E2B));
+                      },
+                    ),
                   ),
                 ),
+              ),
                 Positioned.fill(
                   child: Container(
                     decoration: const BoxDecoration(
@@ -819,23 +859,12 @@ class _CountryCardState extends State<_CountryCard> {
                       ),
                       // NEW: “кнопка” справа как PNG (если нет файла — fallback Icon)
                       widget.unlocked
-                          ? const _PngOrIcon(
-                              asset: _kBtnChevronRight,
-                              fallback: Icons.chevron_right_rounded,
-                              size: 34,
-                              color: Colors.white70,
-                            )
-                          : const _PngOrIcon(
-                              asset: _kBtnLock,
-                              fallback: Icons.lock,
-                              size: 26,
-                              color: Colors.white70,
-                            ),
+                          ? const Icon(Icons.chevron_right_rounded, size: 34, color: Colors.white70)
+                          : const Icon(Icons.lock, size: 26, color: Colors.white70),
                     ],
                   ),
                 ),
-              ],
-            ),
+            ],
           ),
         ),
       ),
@@ -879,10 +908,10 @@ class _BottomBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: 70,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
       decoration: BoxDecoration(
-        color: const Color(0xFF151822),
-        borderRadius: BorderRadius.circular(26),
+        color: const Color(0xFF111522),
+        borderRadius: BorderRadius.circular(32),
         border: Border.all(color: const Color(0x22FFFFFF)),
         boxShadow: const [
           BoxShadow(blurRadius: 18, offset: Offset(0, 10), color: Color(0x66000000)),
@@ -930,9 +959,9 @@ class _BarBtnState extends State<_BarBtn> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(widget.icon, color: Colors.white70, size: 22),
-              const SizedBox(height: 6),
-              Text(widget.label, style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w800, fontSize: 11)),
+              Icon(widget.icon, color: Colors.white70, size: 20),
+              const SizedBox(height: 4),
+              Text(widget.label, style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w800, fontSize: 10)),
             ],
           ),
         ),
@@ -947,12 +976,10 @@ const String _kHomeBgAsset = 'assets/bg/home/home.png';
 // Top bar icons (переименуй под свои реальные файлы)
 const String _kIconSettings = 'assets/ui/icons/settings.png';
 const String _kIconGold = 'assets/ui/icons/gold.png';
-const String _kIconGems = 'assets/ui/icons/gems.png';
+const String _kIconGems = 'assets/ui/icons/diamond.png';
 const String _kIconEnergy = 'assets/ui/icons/energy.png';
 
 // Country card trailing button icons (если есть)
-const String _kBtnChevronRight = 'assets/ui/buttons/chevron_right.png';
-const String _kBtnLock = 'assets/ui/buttons/lock.png';
 
 /// =======================
 /// универсальный “PNG-иконка или fallback Icon”
