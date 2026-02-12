@@ -5,14 +5,20 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'package:quiz_3_0_app/core/app_state.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
-class ShopScreen extends StatefulWidget {
+import 'package:quiz_3_0_app/core/utils/avatar_utils.dart';
+import 'package:quiz_3_0_app/core/utils/energy_utils.dart';
+
+class ShopScreen extends ConsumerStatefulWidget {
   static const routeName = '/shop';
 
   const ShopScreen({super.key});
 
   @override
-  State<ShopScreen> createState() => _ShopScreenState();
+  ConsumerState<ShopScreen> createState() => _ShopScreenState();
 }
 
 enum _ShopTab { energy, currency, cosmetics }
@@ -99,46 +105,12 @@ class _ShopSnapshotStore {
     await p.setString(StorageKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snapshot}));
   }
 
-  Map<String, dynamic> recomputeEnergy(Map<String, dynamic> energy, int nowMs) {
-    final cur = (energy['current'] as num?)?.toInt() ?? 0;
-    final max = (energy['max'] as num?)?.toInt() ?? 10;
-    final regenRateSec = (energy['regenRateSec'] as num?)?.toInt() ?? 1200;
-    final lastUpdateAt = (energy['lastUpdateAt'] as num?)?.toInt() ?? nowMs;
+  // FIX #3: Delegate to unified EnergyUtils
+  Map<String, dynamic> recomputeEnergy(Map<String, dynamic> energy, int nowMs) =>
+      EnergyUtils.recompute(energy, nowMs);
 
-    if (cur >= max) {
-      // держим время свежим, чтобы не уходить в минус
-      return {'current': max, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': nowMs};
-    }
-
-    final elapsedSec = ((nowMs - lastUpdateAt) / 1000).floor();
-    if (elapsedSec <= 0) {
-      return {'current': cur, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': lastUpdateAt};
-    }
-
-    final gained = elapsedSec ~/ regenRateSec;
-    if (gained <= 0) {
-      return {'current': cur, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': lastUpdateAt};
-    }
-
-    final newCur = (cur + gained).clamp(0, max);
-    final remainderSec = elapsedSec % regenRateSec;
-    final newLast = nowMs - remainderSec * 1000;
-
-    return {'current': newCur, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': newLast};
-  }
-
-  Duration nextEnergyIn(Map<String, dynamic> energy, int nowMs) {
-    final cur = (energy['current'] as num?)?.toInt() ?? 0;
-    final max = (energy['max'] as num?)?.toInt() ?? 10;
-    final regenRateSec = (energy['regenRateSec'] as num?)?.toInt() ?? 1200;
-    final lastUpdateAt = (energy['lastUpdateAt'] as num?)?.toInt() ?? nowMs;
-    if (cur >= max) return Duration.zero;
-
-    final elapsedSec = ((nowMs - lastUpdateAt) / 1000).floor();
-    final mod = elapsedSec % regenRateSec;
-    final left = (regenRateSec - mod).clamp(0, regenRateSec);
-    return Duration(seconds: left);
-  }
+  Duration nextEnergyIn(Map<String, dynamic> energy, int nowMs) =>
+      EnergyUtils.nextRegenDuration(energy, nowMs);
 }
 
 /// -------------------------
@@ -150,7 +122,7 @@ class _Catalog {
   static const Duration cooldown = Duration(seconds: 3);
 }
 
-class _ShopScreenState extends State<ShopScreen> with SingleTickerProviderStateMixin {
+class _ShopScreenState extends ConsumerState<ShopScreen> with SingleTickerProviderStateMixin {
   final _store = _ShopSnapshotStore();
 
   ShopScreenArgs? _args;
@@ -342,8 +314,127 @@ class _ShopScreenState extends State<ShopScreen> with SingleTickerProviderStateM
     return '$mm:$ss';
   }
 
+  // FIX #7/#8: Delegate to shared AvatarUtils
+  List<String> _avatarIdsForRole(String roleId) => AvatarUtils.idsForRole(roleId);
+  String _avatarAssetPath(String avatarId) => AvatarUtils.assetPath(avatarId);
+
+  // FIX #9: Cosmetics unlock/equip helpers
+  static const int _avatarUnlockCost = 200; // gold
+
+  Set<String> _getUnlockedAvatars(Map<String, dynamic> snap) {
+    final cosmetics = (snap['cosmetics'] is Map)
+        ? Map<String, dynamic>.from(snap['cosmetics'] as Map)
+        : <String, dynamic>{};
+    final list = cosmetics['unlockedAvatars'];
+    if (list is List) return list.map((e) => e.toString()).toSet();
+    // Default: first avatar of the active role is free
+    final char = (snap['character'] is Map) ? snap['character'] as Map : {};
+    final avatarId = char['avatarId'] as String?;
+    return avatarId != null ? {avatarId} : {};
+  }
+
+  String? _getEquippedAvatar(Map<String, dynamic> snap) {
+    final char = (snap['character'] is Map) ? snap['character'] as Map : {};
+    return char['avatarId'] as String?;
+  }
+
+  Future<void> _onAvatarTap(String avatarId) async {
+    final snap = _snapshot;
+    if (snap == null) return;
+
+    final unlocked = _getUnlockedAvatars(snap);
+
+    if (unlocked.contains(avatarId)) {
+      // Equip it
+      final char = (snap['character'] is Map)
+          ? Map<String, dynamic>.from(snap['character'] as Map)
+          : <String, dynamic>{};
+      char['avatarId'] = avatarId;
+      snap['character'] = char;
+      await _store.writeSnapshot(snap);
+      if (mounted) setState(() => _snapshot = snap);
+    } else {
+      // Try to purchase with gold
+      final economy = (snap['economy'] is Map)
+          ? Map<String, dynamic>.from(snap['economy'] as Map)
+          : <String, dynamic>{};
+      final gold = (economy['gold'] as num?)?.toInt() ?? 0;
+
+      if (gold < _avatarUnlockCost) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Нужно $_avatarUnlockCost золота (у вас $gold)')),
+          );
+        }
+        return;
+      }
+
+      // Confirm purchase
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Купить аватар?'),
+          content: Text('Стоимость: $_avatarUnlockCost золота'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+            ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Купить')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+
+      // Deduct gold
+      economy['gold'] = gold - _avatarUnlockCost;
+      snap['economy'] = economy;
+
+      // Add to unlocked
+      final cosmetics = (snap['cosmetics'] is Map)
+          ? Map<String, dynamic>.from(snap['cosmetics'] as Map)
+          : <String, dynamic>{};
+      final unlockedList = List<String>.from(
+          (cosmetics['unlockedAvatars'] is List) ? cosmetics['unlockedAvatars'] as List : []);
+      unlockedList.add(avatarId);
+      cosmetics['unlockedAvatars'] = unlockedList;
+      snap['cosmetics'] = cosmetics;
+
+      // Also equip it
+      final char = (snap['character'] is Map)
+          ? Map<String, dynamic>.from(snap['character'] as Map)
+          : <String, dynamic>{};
+      char['avatarId'] = avatarId;
+      snap['character'] = char;
+
+      await _store.writeSnapshot(snap);
+      if (mounted) setState(() => _snapshot = snap);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    // FIX #1: Block shop during quiz
+    final currentAppState = ref.watch(appStateProvider);
+    if (currentAppState == AppState.quizActive) {
+      return Scaffold(
+        backgroundColor: const Color(0xFF0E0F12),
+        body: SafeArea(
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Магазин недоступен во время квиза',
+                    style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  child: const Text('Назад'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     final args = _args ?? const ShopScreenArgs(initialTab: _ShopTab.energy, fromEnergyZero: false, focus: null);
 
     if (_loading || _snapshot == null) {
@@ -466,9 +557,33 @@ class _ShopScreenState extends State<ShopScreen> with SingleTickerProviderStateM
                   ListView(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                     physics: const ClampingScrollPhysics(),
-                    children: const [
-                      _SectionTitle('Косметика'),
-                      _StubCard(text: 'Скоро'),
+                    children: [
+                      const _SectionTitle('Косметика'),
+                      const SizedBox(height: 8),
+                      Builder(builder: (_) {
+                        final snap = _snapshot!;
+                        final unlocked = _getUnlockedAvatars(snap);
+                        final equipped = _getEquippedAvatar(snap);
+                        final roles = <String, String>{
+                          'explorer': 'Исследователь',
+                          'scientist': 'Учёный',
+                          'adventurer': 'Авантюрист',
+                          'time_traveler': 'Путешественник во времени',
+                        };
+                        return Column(
+                          children: roles.entries.map((e) => Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: _AvatarsBlock(
+                              title: e.value,
+                              avatars: _avatarIdsForRole(e.key),
+                              resolvePath: _avatarAssetPath,
+                              unlockedAvatars: unlocked,
+                              equippedAvatarId: equipped,
+                              onTap: _onAvatarTap,
+                            ),
+                          )).toList(),
+                        );
+                      }),
                     ],
                   ),
                 ],
@@ -705,6 +820,127 @@ class _SectionTitle extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Text(text, style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w900)),
+    );
+  }
+}
+
+class _AvatarsBlock extends StatelessWidget {
+  final String title;
+  final List<String> avatars;
+  final String Function(String avatarId) resolvePath;
+  final Set<String> unlockedAvatars;
+  final String? equippedAvatarId;
+  final void Function(String avatarId) onTap;
+
+  const _AvatarsBlock({
+    required this.title,
+    required this.avatars,
+    required this.resolvePath,
+    required this.unlockedAvatars,
+    this.equippedAvatarId,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF151822),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0x22FFFFFF)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: avatars
+                .map((id) => _AvatarTile(
+                      assetPath: resolvePath(id),
+                      unlocked: unlockedAvatars.contains(id),
+                      equipped: equippedAvatarId == id,
+                      onTap: () => onTap(id),
+                    ))
+                .toList(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AvatarTile extends StatelessWidget {
+  final String assetPath;
+  final bool unlocked;
+  final bool equipped;
+  final VoidCallback onTap;
+
+  const _AvatarTile({
+    required this.assetPath,
+    required this.unlocked,
+    required this.equipped,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 64,
+        height: 64,
+        decoration: BoxDecoration(
+          color: const Color(0xFF0F1320),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: equipped
+                ? const Color(0xFFB9A6FF)
+                : unlocked
+                    ? const Color(0x44FFFFFF)
+                    : const Color(0x22FFFFFF),
+            width: equipped ? 2.5 : 1,
+          ),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Stack(
+            children: [
+              Image.asset(
+                assetPath,
+                fit: BoxFit.cover,
+                width: 64,
+                height: 64,
+                errorBuilder: (_, __, ___) => const Center(
+                  child: Icon(Icons.person, color: Colors.white70),
+                ),
+              ),
+              // Locked overlay
+              if (!unlocked)
+                Container(
+                  color: const Color(0xAA000000),
+                  child: const Center(
+                    child: Icon(Icons.lock, color: Colors.white54, size: 20),
+                  ),
+                ),
+              // Equipped checkmark
+              if (equipped)
+                const Positioned(
+                  right: 2,
+                  bottom: 2,
+                  child: CircleAvatar(
+                    radius: 10,
+                    backgroundColor: Color(0xFFB9A6FF),
+                    child: Icon(Icons.check, color: Colors.white, size: 14),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

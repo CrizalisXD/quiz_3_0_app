@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:quiz_3_0_app/core/navigation/animation_routes.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
+import 'package:quiz_3_0_app/core/utils/energy_utils.dart';
 import 'package:quiz_3_0_app/features/quiz/quiz_screen.dart';
 
 class LevelScreenArgs {
@@ -15,6 +16,7 @@ class LevelScreenArgs {
   final String cityId; // city_1..city_5
   final String cityName; // "City 1"
   final String? cityArtAsset;
+  final String? cityStableId; // e.g. japan_tokyo_1 (for assets)
 
   const LevelScreenArgs({
     required this.countryId,
@@ -22,6 +24,7 @@ class LevelScreenArgs {
     required this.cityId,
     required this.cityName,
     this.cityArtAsset,
+    this.cityStableId,
   });
 
   static LevelScreenArgs? parse(Object? raw) {
@@ -39,6 +42,7 @@ class LevelScreenArgs {
         cityId: cityId,
         cityName: cityName,
         cityArtAsset: m['cityArtAsset'] as String?,
+        cityStableId: m['cityStableId'] as String?,
       );
     }
     return null;
@@ -87,10 +91,9 @@ class _LevelScreenState extends State<LevelScreen> {
       'levelIndex': levelIndex,
       'attemptIndex': attemptIndex,
       'playerId': 'local',
-      'mode': 'normal',
     };
 
-    await Navigator.of(context).push(
+    final result = await Navigator.of(context).push(
       AnimationRoutes.levelToQuiz(
         page: const QuizScreen(),
         settings: RouteSettings(name: QuizScreen.routeName, arguments: quizArgs),
@@ -98,6 +101,27 @@ class _LevelScreenState extends State<LevelScreen> {
     );
 
     await _loadProgress();
+    if (!mounted) return;
+
+    if (result is Map) {
+      final action = result['action'];
+      if (action == 'home') {
+        Navigator.of(context).pushNamedAndRemoveUntil('/home', (r) => false);
+        return;
+      }
+      if (action == 'retry') {
+        await _startLevel(levelIndex);
+        return;
+      }
+      if (action == 'next') {
+        if (levelIndex < 5) {
+          await _startLevel(levelIndex + 1);
+        } else {
+          Navigator.of(context).maybePop();
+        }
+        return;
+      }
+    }
   }
 
   @override
@@ -240,9 +264,10 @@ class _LevelScreenState extends State<LevelScreen> {
   List<String> _levelArtCandidates(LevelScreenArgs args, int levelIndex) {
     final country = args.countryId;
     final cityId = args.cityId;
-    final citySlug = _citySlug(cityId, country);
+    final stableId = args.cityStableId;
+    final citySlug = _citySlug(stableId ?? cityId, country);
     final citySlugNorm = _normalizeSlug(citySlug);
-    final cityIdNorm = _normalizeSlug(cityId);
+    final cityIdNorm = _normalizeSlug(stableId ?? cityId);
 
     final candidates = <String>[];
     if (citySlug != null && citySlug.isNotEmpty) {
@@ -458,43 +483,12 @@ class _LevelScreenState extends State<LevelScreen> {
     return true;
   }
 
-  Map<String, dynamic> _recomputeEnergy(Map<String, dynamic> energy, int nowMs) {
-    final cur = (energy['current'] as num?)?.toInt() ?? 0;
-    final max = (energy['max'] as num?)?.toInt() ?? 10;
-    final regenRateSec = (energy['regenRateSec'] as num?)?.toInt() ?? 1200;
-    final lastUpdateAt = (energy['lastUpdateAt'] as num?)?.toInt() ?? nowMs;
+  // FIX #3: Delegate to unified EnergyUtils
+  Map<String, dynamic> _recomputeEnergy(Map<String, dynamic> energy, int nowMs) =>
+      EnergyUtils.recompute(energy, nowMs);
 
-    if (cur >= max) {
-      return {'current': cur, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': lastUpdateAt};
-    }
-
-    final elapsedSec = ((nowMs - lastUpdateAt) / 1000).floor();
-    if (elapsedSec <= 0) {
-      return {'current': cur, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': lastUpdateAt};
-    }
-
-    final gained = elapsedSec ~/ regenRateSec;
-    if (gained <= 0) {
-      return {'current': cur, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': lastUpdateAt};
-    }
-
-    final newCur = (cur + gained).clamp(0, max);
-    final usedSec = gained * regenRateSec;
-    final newLast = lastUpdateAt + usedSec * 1000;
-
-    return {'current': newCur, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': newLast};
-  }
-
-  int _nextEnergyInSec(Map<String, dynamic> energy, int nowMs) {
-    final cur = (energy['current'] as num?)?.toInt() ?? 0;
-    final max = (energy['max'] as num?)?.toInt() ?? 10;
-    final regenRateSec = (energy['regenRateSec'] as num?)?.toInt() ?? 1200;
-    final lastUpdateAt = (energy['lastUpdateAt'] as num?)?.toInt() ?? nowMs;
-    if (cur >= max) return 0;
-    final elapsedSec = ((nowMs - lastUpdateAt) / 1000).floor();
-    final into = elapsedSec % regenRateSec;
-    return (regenRateSec - into).clamp(0, regenRateSec);
-  }
+  int _nextEnergyInSec(Map<String, dynamic> energy, int nowMs) =>
+      EnergyUtils.nextRegenInSec(energy, nowMs);
 
   Future<void> _showEnergyZeroPopup() async {
     if (_energyPopupOpen) return;

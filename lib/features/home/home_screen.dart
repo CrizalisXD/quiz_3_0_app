@@ -4,8 +4,11 @@ import 'package:flutter/foundation.dart'; // +++ ADD (для debugPrint/assert)
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:quiz_3_0_app/core/audio/audio_manager.dart';
 import 'package:quiz_3_0_app/core/leveling.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
+import 'package:quiz_3_0_app/core/utils/avatar_utils.dart';
+import 'package:quiz_3_0_app/core/utils/energy_utils.dart';
 /// =======================
 /// ROUTES (см. "Общая схема маршрутов")
 /// =======================
@@ -42,7 +45,7 @@ const _countriesMvp = <CountryDef>[
     name: 'Япония',
     artAsset: 'assets/ui/countries/japan.png', // FIX: было japan_card.png
     heroTag: 'countryHero_japan',
-    cityIds: ['japan_tokyo_1', 'japan_kyoto_2', 'japan_sapporo_3', 'japan_osaka', 'japan_hiroshima_5'],
+    cityIds: ['japan_tokyo_1', 'japan_kyoto_2', 'japan_sapporo_3', 'japan_osaka_4', 'japan_hiroshima_5'],
   ),
   CountryDef(
     countryId: 'egypt',
@@ -142,43 +145,12 @@ class LocalSnapshotStore {
     return <String, dynamic>{};
   }
 
-  Map<String, dynamic> recomputeEnergy(Map<String, dynamic> energy, int nowMs) {
-    final cur = (energy['current'] as num?)?.toInt() ?? 0;
-    final max = (energy['max'] as num?)?.toInt() ?? 10;
-    final regenRateSec = (energy['regenRateSec'] as num?)?.toInt() ?? 1200;
-    final lastUpdateAt = (energy['lastUpdateAt'] as num?)?.toInt() ?? nowMs;
+  // FIX #3: Delegate to unified EnergyUtils
+  Map<String, dynamic> recomputeEnergy(Map<String, dynamic> energy, int nowMs) =>
+      EnergyUtils.recompute(energy, nowMs);
 
-    if (cur >= max) {
-      return {'current': cur, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': lastUpdateAt};
-    }
-
-    final elapsedSec = ((nowMs - lastUpdateAt) / 1000).floor();
-    if (elapsedSec <= 0) {
-      return {'current': cur, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': lastUpdateAt};
-    }
-
-    final gained = elapsedSec ~/ regenRateSec;
-    if (gained <= 0) {
-      return {'current': cur, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': lastUpdateAt};
-    }
-
-    final newCur = (cur + gained).clamp(0, max);
-    final usedSec = gained * regenRateSec;
-    final newLast = lastUpdateAt + usedSec * 1000;
-
-    return {'current': newCur, 'max': max, 'regenRateSec': regenRateSec, 'lastUpdateAt': newLast};
-  }
-
-  int energyRemainingSec(Map<String, dynamic> energy, int nowMs) {
-    final cur = (energy['current'] as num?)?.toInt() ?? 0;
-    final max = (energy['max'] as num?)?.toInt() ?? 10;
-    final regenRateSec = (energy['regenRateSec'] as num?)?.toInt() ?? 1200;
-    final lastUpdateAt = (energy['lastUpdateAt'] as num?)?.toInt() ?? nowMs;
-    if (cur >= max) return 0;
-    final elapsedSec = ((nowMs - lastUpdateAt) / 1000).floor();
-    final into = elapsedSec % regenRateSec;
-    return (regenRateSec - into).clamp(0, regenRateSec);
-  }
+  int energyRemainingSec(Map<String, dynamic> energy, int nowMs) =>
+      EnergyUtils.nextRegenInSec(energy, nowMs);
 
   /// progress.cities[cityId].levels["1".."5"].bestStars
   int cityEarnedStars(Map<String, dynamic> snapshot, String cityId) {
@@ -272,12 +244,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
   void didPopNext() {
     // вернулись на Home (из Level/Shop/Settings) -> перечитать snapshot (энергия/валюта)
     _load();
+    // FIX #6: Resume home BGM when returning
+    AudioManager.instance.playBgm(Bgm.home);
   }
 
   @override
   void initState() {
     super.initState();
     _load();
+    // FIX #6: Start home BGM
+    AudioManager.instance.playBgm(Bgm.home);
   }
 
   Future<void> _load() async {
@@ -317,6 +293,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
   String _cityHeaderAssetForCountry(String countryId) {
     return 'assets/bg/cities/cities_$countryId.png';
   }
+
+  // FIX #7: Delegate to shared AvatarUtils
+  String _avatarAssetPath(String avatarId, String roleId) =>
+      AvatarUtils.assetPath(avatarId, roleId);
 
   void _snack(String text) {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -366,6 +346,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
 
     final avatarId = character['avatarId'] as String?;
     final name = (character['name'] as String?) ?? 'Игрок';
+    final roleId = (character['roleId'] as String?) ?? 'explorer';
+    final avatarAsset = avatarId != null ? _avatarAssetPath(avatarId, roleId) : null;
 
     return Scaffold(
       backgroundColor: const Color(0xFF0E0F12),
@@ -407,7 +389,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
                     child: _TopBar(
-                      avatarAsset: avatarId != null ? 'assets/ui/avatars/$avatarId.png' : null, // FIX
+                      avatarAsset: avatarAsset,
                       name: name,
                       playerLevel: playerLevel,
                       rank: rank,
@@ -518,7 +500,7 @@ class _TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       decoration: BoxDecoration(
         color: const Color(0xFF111522),
         borderRadius: BorderRadius.circular(22),
@@ -528,6 +510,7 @@ class _TopBar extends StatelessWidget {
         ],
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Row(
             children: [
@@ -611,7 +594,7 @@ class _TopBar extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           Row(
             children: [
               _TopSegment(
@@ -619,7 +602,7 @@ class _TopBar extends StatelessWidget {
                 child: Row(
                   children: [
                     _AvatarCircle(asset: avatarAsset),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     Text(
                       name,
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12),
@@ -641,22 +624,23 @@ class _TopBar extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Row(
             children: [
               Expanded(
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       xpToNext > 0 ? 'XP $xpInLevel / $xpToNext' : 'XP MAX',
-                      style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 11),
+                      style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 10),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 3),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(8),
                       child: LinearProgressIndicator(
                         value: xpProgress,
-                        minHeight: 5,
+                        minHeight: 4,
                         backgroundColor: const Color(0x22FFFFFF),
                         valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF9BD4FF)),
                       ),
@@ -785,28 +769,20 @@ class _CountryCardState extends State<_CountryCard> {
             children: [
               AspectRatio(
                 aspectRatio: 3.2,
-                child: Hero(
-                  tag: widget.heroTag,
-                  flightShuttleBuilder: (context, animation, direction, fromContext, toContext) {
-                    final heroChild = direction == HeroFlightDirection.push ? fromContext.widget : toContext.widget;
-                    return Material(
-                      type: MaterialType.transparency,
-                      child: heroChild,
-                    );
-                  },
-                  child: ClipRRect(
-                    borderRadius: radius,
-                    child: Image.asset(
-                      widget.artAsset,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) {
-                        assert(() {
-                          debugPrint('Missing asset (country card art): ${widget.artAsset}');
-                          return true;
-                        }());
-                        return Container(color: const Color(0xFF1B1E2B));
-                      },
-                    ),
+                // FIX #6: Removed orphan Hero (no matching Hero in CityScreen).
+                // cardToTopArea transition handles the visual continuity.
+                child: ClipRRect(
+                  borderRadius: radius,
+                  child: Image.asset(
+                    widget.artAsset,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) {
+                      assert(() {
+                        debugPrint('Missing asset (country card art): ${widget.artAsset}');
+                        return true;
+                      }());
+                      return Container(color: const Color(0xFF1B1E2B));
+                    },
                   ),
                 ),
               ),

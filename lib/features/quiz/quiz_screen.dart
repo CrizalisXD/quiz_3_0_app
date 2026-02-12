@@ -7,36 +7,45 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'package:quiz_3_0_app/core/achievements.dart';
+import 'package:quiz_3_0_app/core/analytics/analytics_service.dart';
+import 'package:quiz_3_0_app/core/app_state.dart';
+import 'package:quiz_3_0_app/core/audio/audio_manager.dart';
+import 'package:quiz_3_0_app/core/event_log.dart';
 import 'package:quiz_3_0_app/core/leveling.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
-class QuizScreen extends StatefulWidget {
+import 'package:quiz_3_0_app/core/utils/role_helpers.dart';
+
+class QuizScreen extends ConsumerStatefulWidget {
   static const routeName = '/quiz';
 
   const QuizScreen({super.key});
 
   @override
-  State<QuizScreen> createState() => _QuizScreenState();
+  ConsumerState<QuizScreen> createState() => _QuizScreenState();
 }
 
 /// ------------------------------------------------------------
 /// Data contracts (MVP)
 /// ------------------------------------------------------------
-enum QuizMode { normal, retry }
 
 class QuizScreenArgs {
-  final String countryId; // NEW
+  final String countryId;
   final String cityId;
-  final int levelIndex; // 1..10
-  final int attemptIndex; // plays ДО инкремента
-  final QuizMode mode;
+  final int levelIndex; // 1..5
+  final int attemptIndex; // plays before this attempt (0 = first clear)
   final String playerId; // serverUserId|guestLocalId|local
+
+  /// Whether this is a retry (attemptIndex > 0).
+  bool get isRetry => attemptIndex > 0;
 
   const QuizScreenArgs({
     required this.countryId,
     required this.cityId,
     required this.levelIndex,
     required this.attemptIndex,
-    required this.mode,
     required this.playerId,
   });
 
@@ -49,14 +58,12 @@ class QuizScreenArgs {
       final levelIndex = (m['levelIndex'] as num?)?.toInt();
       final attemptIndex = (m['attemptIndex'] as num?)?.toInt() ?? 0;
       final playerId = (m['playerId'] as String?) ?? 'local';
-      final modeStr = (m['mode'] as String?) ?? 'normal';
       if (countryId == null || cityId == null || levelIndex == null) return null;
       return QuizScreenArgs(
         countryId: countryId,
         cityId: cityId,
         levelIndex: levelIndex,
         attemptIndex: attemptIndex,
-        mode: modeStr == 'retry' ? QuizMode.retry : QuizMode.normal,
         playerId: playerId,
       );
     }
@@ -377,7 +384,8 @@ class _QuizSessionFactory {
 /// ------------------------------------------------------------
 enum _QState { awaitingAnswer, answered, answeredByTimeout }
 
-class _QuizScreenState extends State<QuizScreen> {
+class _QuizScreenState extends ConsumerState<QuizScreen>
+    with WidgetsBindingObserver {
   QuizScreenArgs? _args;
 
   late List<QuestionDef> _pool; // was final; теперь заполняем из банка
@@ -397,8 +405,20 @@ class _QuizScreenState extends State<QuizScreen> {
   final Set<int> _disabledDisplayOptions = <int>{};
   int _helperUsesRemaining = 1;
 
+  // FIX #5: Role-specific active skill and passives
+  ActiveSkillInfo? _activeSkill;
+  PassiveBonuses _passiveBonuses = const PassiveBonuses();
+  int _roleAbilityUsesRemaining = 0;
+  bool _shieldActive = false;
+
   // NEW: авто-переход после timeout, чтобы не дергать несколько раз
   bool _autoNextScheduled = false;
+
+  // FIX #2: idempotency — prevent double finish
+  bool _finished = false;
+
+  // FIX #3: track paused-by-lifecycle
+  bool _pausedByLifecycle = false;
 
   // --- NEW: reward + persistence helpers (LocalOnly MVP) ---
   Future<Map<String, dynamic>> _readProfileSnapshot() async {
@@ -577,6 +597,65 @@ class _QuizScreenState extends State<QuizScreen> {
     return '${now.year}-$mm-$dd';
   }
 
+  /// FIX #2: Write stars/progress directly into the profileSnapshot map
+  /// so that Home and Profile screens read from the same location.
+  void _syncProgressInSnapshot({
+    required Map<String, dynamic> snap,
+    required String countryId,
+    required String cityId,
+    required int levelIndex,
+    required int correctCount,
+    required int totalTimeMs,
+  }) {
+    snap['progress'] ??= <String, dynamic>{};
+    final progress = (snap['progress'] is Map)
+        ? Map<String, dynamic>.from(snap['progress'] as Map)
+        : <String, dynamic>{};
+    progress['cities'] ??= <String, dynamic>{};
+    final cities = (progress['cities'] is Map)
+        ? Map<String, dynamic>.from(progress['cities'] as Map)
+        : <String, dynamic>{};
+
+    final city = (cities[cityId] is Map)
+        ? Map<String, dynamic>.from(cities[cityId] as Map)
+        : <String, dynamic>{};
+    city['isUnlocked'] ??= true;
+    city['levels'] ??= <String, dynamic>{};
+
+    final levels = (city['levels'] is Map)
+        ? Map<String, dynamic>.from(city['levels'] as Map)
+        : <String, dynamic>{};
+    final lvlKey = levelIndex.toString();
+    final prev = (levels[lvlKey] is Map)
+        ? Map<String, dynamic>.from(levels[lvlKey] as Map)
+        : <String, dynamic>{};
+
+    final prevBestStars = (prev['bestStars'] as num?)?.toInt() ?? 0;
+    final prevBestCorrect = (prev['bestCorrect'] as num?)?.toInt() ?? 0;
+    final prevBestTime = (prev['bestTimeMs'] as num?)?.toInt();
+
+    levels[lvlKey] = {
+      'bestStars': max(prevBestStars, _starsForCorrect(correctCount)),
+      'bestCorrect': max(prevBestCorrect, correctCount),
+      'bestTimeMs': (prevBestTime == null) ? totalTimeMs : min(prevBestTime, totalTimeMs),
+      'plays': ((prev['plays'] as num?)?.toInt() ?? 0),
+    };
+
+    // Recompute completionPct
+    int sumStars = 0;
+    for (int i = 1; i <= 5; i++) {
+      final node = levels['$i'];
+      sumStars += (node is Map) ? ((node['bestStars'] as num?)?.toInt() ?? 0) : 0;
+    }
+    sumStars = sumStars.clamp(0, 15);
+    city['completionPct'] = (sumStars == 15) ? 100 : ((sumStars / 15.0) * 100.0).floor().clamp(0, 99);
+
+    city['levels'] = levels;
+    cities[cityId] = city;
+    progress['cities'] = cities;
+    snap['progress'] = progress;
+  }
+
   Future<void> _updateCountryProgressOnFinish({
     required String countryId,
     required String cityId,
@@ -645,6 +724,7 @@ class _QuizScreenState extends State<QuizScreen> {
   void _onTimeout() {
     if (_state != _QState.awaitingAnswer) return;
     _pauseTimer();
+    AudioManager.instance.playSfx(Sfx.timeout);
 
     final q = _currentQuestion();
     final spent = _QuizSessionFactory.timePerQuestionSec * 1000;
@@ -674,7 +754,24 @@ class _QuizScreenState extends State<QuizScreen> {
   }
 
   Future<void> _finish() async {
+    // FIX #2: Idempotency — prevent double reward grant
+    if (_finished) return;
+    _finished = true;
+
     _pauseTimer();
+
+    // FIX #7: Event log idempotency check
+    final sessionId = _session?.sessionId ?? '';
+    if (sessionId.isNotEmpty && await EventLog.instance.isProcessed(sessionId)) {
+      debugPrint('[Quiz] Session $sessionId already processed — skipping rewards');
+      if (mounted) Navigator.of(context).pop({'aborted': true, 'reason': 'duplicate'});
+      return;
+    }
+
+    // FIX #1: Transition to results state
+    _setAppState(AppState.results);
+    AudioManager.instance.playSfx(Sfx.quizFinish);
+    AudioManager.instance.stopBgm();
 
     final correctCount = _answersLog.where((a) => a.isCorrect).length;
     final finishedAt = DateTime.now().millisecondsSinceEpoch;
@@ -698,8 +795,11 @@ class _QuizScreenState extends State<QuizScreen> {
     final roleM = _roleMultiplier(snap);
     final retryM = _retryMultiplier(_args!.attemptIndex);
 
-    final finalXpBase = max(0, (baseXpWithBonuses * perfM * roleM * retryM).floor());
-    final finalGold = max(0, (baseGold * perfM * roleM * retryM).floor());
+    // FIX #5: Apply passive bonuses from role skill tree
+    final passiveXpM = 1.0 + _passiveBonuses.xpBonusPct;
+    final passiveGoldM = 1.0 + _passiveBonuses.goldBonusPct;
+    final finalXpBase = max(0, (baseXpWithBonuses * perfM * roleM * retryM * passiveXpM).floor());
+    final finalGold = max(0, (baseGold * perfM * roleM * retryM * passiveGoldM).floor());
     final economy = (snap['economy'] is Map) ? Map<String, dynamic>.from(snap['economy'] as Map) : <String, dynamic>{};
     final currentGold = (economy['gold'] as num?)?.toInt() ?? 0;
 
@@ -709,14 +809,53 @@ class _QuizScreenState extends State<QuizScreen> {
     final dailyBonusXp = _applyDailyXpBonus(snap: snap, stars: stars);
     final finalXp = finalXpBase + dailyBonusXp;
 
+    AchievementsLogic.updateFromQuiz(
+      snap: snap,
+      correctCount: correctCount,
+      totalQuestions: _session!.questionCount,
+      stars: stars,
+      maxStreak: _maxCorrectStreak(),
+    );
+
+    _updateProfileStats(
+      snap: snap,
+      correctCount: correctCount,
+      totalQuestions: _session!.questionCount,
+      totalTimeMs: totalTimeMs,
+      maxStreak: _maxCorrectStreak(),
+    );
+
     // XP/Level progression (table-based)
     final totalXp = (snap['xp'] as num?)?.toInt() ?? 0;
     final nextXp = totalXp + finalXp;
     snap['xp'] = nextXp;
+    final oldLevel = (snap['playerLevel'] as num?)?.toInt() ?? 1;
     final prog = Leveling.computeFromTotalXp(nextXp);
     snap['playerLevel'] = prog.level;
     snap['xpInLevel'] = prog.xpInLevel;
     snap['xpToNext'] = prog.xpToNext;
+
+    // FIX #1: Award skill points on level-up (+1 per level gained)
+    if (prog.level > oldLevel) {
+      final levelsGained = prog.level - oldLevel;
+      final rpMap = (snap['roleProgress'] is Map)
+          ? Map<String, dynamic>.from(snap['roleProgress'] as Map)
+          : <String, dynamic>{};
+      final activeRoleId = rpMap['activeRoleId'] as String?;
+      if (activeRoleId != null) {
+        final roles = (rpMap['roles'] is Map)
+            ? Map<String, dynamic>.from(rpMap['roles'] as Map)
+            : <String, dynamic>{};
+        final activeRole = (roles[activeRoleId] is Map)
+            ? Map<String, dynamic>.from(roles[activeRoleId] as Map)
+            : <String, dynamic>{};
+        final curPts = (activeRole['skillPoints'] as num?)?.toInt() ?? 0;
+        activeRole['skillPoints'] = curPts + levelsGained;
+        roles[activeRoleId] = activeRole;
+        rpMap['roles'] = roles;
+        snap['roleProgress'] = rpMap;
+      }
+    }
 
     // rank (MVP): простая шкала, без “pay-to-win”
     snap['rank'] = (prog.level >= 20)
@@ -725,9 +864,28 @@ class _QuizScreenState extends State<QuizScreen> {
             ? 'Skilled'
             : 'Rookie';
 
+    // FIX #2: Update stars inside profileSnapshot.progress.cities
+    // so Home/Profile screens read the same data
+    _syncProgressInSnapshot(
+      snap: snap,
+      countryId: _args!.countryId,
+      cityId: _args!.cityId,
+      levelIndex: _args!.levelIndex,
+      correctCount: correctCount,
+      totalTimeMs: totalTimeMs,
+    );
+
     await _writeProfileSnapshot(snap);
 
-    // NEW: update progress.<countryId> (bestStars/bestCorrect/bestTimeMs)
+    // FIX #7: Record reward in event log for idempotency
+    await EventLog.instance.recordQuizReward(
+      sessionId: _session!.sessionId,
+      xp: finalXp,
+      gold: finalGold,
+      stars: stars,
+    );
+
+    // Also update legacy progress.<countryId> key for LevelScreen compat
     await _updateCountryProgressOnFinish(
       countryId: _args!.countryId,
       cityId: _args!.cityId,
@@ -738,6 +896,19 @@ class _QuizScreenState extends State<QuizScreen> {
 
     // NEW: закрываем active session уровня, чтобы следующая попытка собрала новый набор
     await _qbank.clearLevelSession(_args!.countryId, _args!.cityId, _args!.levelIndex);
+
+    // FIX #10: Analytics
+    AnalyticsService.instance.logQuizFinish(
+      sessionId: _session!.sessionId,
+      countryId: _args!.countryId,
+      cityId: _args!.cityId,
+      level: _args!.levelIndex,
+      correctCount: correctCount,
+      totalQuestions: _session!.questionCount,
+      stars: stars,
+      xpEarned: finalXp,
+      goldEarned: finalGold,
+    );
 
     final result = {
       'submitQuiz': {
@@ -770,7 +941,45 @@ class _QuizScreenState extends State<QuizScreen> {
     };
 
     if (!mounted) return;
-    Navigator.of(context).pop(result);
+
+    final action = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ResultsScreen(
+        correctCount: correctCount,
+        totalQuestions: _session!.questionCount,
+        stars: _starsForCorrect(correctCount),
+        isLastLevel: _args!.levelIndex >= 5,
+      ),
+    );
+
+    if (!mounted) return;
+    Navigator.of(context).pop({
+      ...result,
+      'action': action ?? 'home',
+    });
+  }
+
+  void _updateProfileStats({
+    required Map<String, dynamic> snap,
+    required int correctCount,
+    required int totalQuestions,
+    required int totalTimeMs,
+    required int maxStreak,
+  }) {
+    final stats = (snap['stats'] is Map) ? Map<String, dynamic>.from(snap['stats'] as Map) : <String, dynamic>{};
+    final totalAnswers = (stats['totalAnswers'] as num?)?.toInt() ?? 0;
+    final totalCorrect = (stats['totalCorrect'] as num?)?.toInt() ?? 0;
+    final totalAnswerMs = (stats['totalAnswerMs'] as num?)?.toInt() ?? 0;
+    final bestStreak = (stats['bestStreak'] as num?)?.toInt() ?? 0;
+    final levelsCompleted = (stats['levelsCompleted'] as num?)?.toInt() ?? 0;
+
+    stats['totalAnswers'] = totalAnswers + totalQuestions;
+    stats['totalCorrect'] = totalCorrect + correctCount;
+    stats['totalAnswerMs'] = totalAnswerMs + totalTimeMs;
+    stats['bestStreak'] = max(bestStreak, maxStreak);
+    stats['levelsCompleted'] = levelsCompleted + 1;
+    snap['stats'] = stats;
   }
 
   Future<void> _openPause() async {
@@ -791,6 +1000,12 @@ class _QuizScreenState extends State<QuizScreen> {
     if (!mounted) return;
 
     if (action == 'exit') {
+      _setAppState(AppState.idle); // FIX #1: reset on abort
+      AnalyticsService.instance.logQuizAbort(
+        countryId: _args!.countryId,
+        cityId: _args!.cityId,
+        level: _args!.levelIndex,
+      );
       Navigator.of(context).pop({'aborted': true});
       return;
     }
@@ -798,11 +1013,44 @@ class _QuizScreenState extends State<QuizScreen> {
     _resumeTimer();
   }
 
+  // FIX #3: Lifecycle observer — pause timer when app goes to background
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      if (_state == _QState.awaitingAnswer && !_pausedByLifecycle) {
+        _pausedByLifecycle = true;
+        _pauseTimer();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (_pausedByLifecycle) {
+        _pausedByLifecycle = false;
+        _resumeTimer();
+      }
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _autoNextTimer?.cancel();
+    // FIX #1: Reset AppState when leaving quiz
+    _setAppState(AppState.idle);
+    // FIX #6: Stop quiz BGM
+    AudioManager.instance.stopBgm();
     super.dispose();
+  }
+
+  // FIX #1: Helper to set AppState via Riverpod.
+  // Uses addPostFrameCallback to avoid modifying provider during build.
+  void _setAppState(AppState s) {
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(appStateProvider.notifier).state = s;
+    });
   }
 
   @override
@@ -816,6 +1064,28 @@ class _QuizScreenState extends State<QuizScreen> {
   }
 
   Future<void> _init() async {
+    // FIX #1 & #3: Set quiz active and register lifecycle observer
+    _setAppState(AppState.quizActive);
+    WidgetsBinding.instance.addObserver(this);
+
+    // FIX #6: Start quiz BGM
+    AudioManager.instance.playSfx(Sfx.quizStart);
+    AudioManager.instance.playBgm(Bgm.quiz);
+
+    // FIX #10: Analytics
+    AnalyticsService.instance.logQuizStart(
+      countryId: _args!.countryId,
+      cityId: _args!.cityId,
+      level: _args!.levelIndex,
+      attemptIndex: _args!.attemptIndex,
+    );
+
+    // FIX #5: Load role active skill and passives
+    final snap = await _readProfileSnapshot();
+    _activeSkill = RoleHelpers.getActiveSkill(snap);
+    _passiveBonuses = RoleHelpers.getPassives(snap);
+    _roleAbilityUsesRemaining = _activeSkill?.usesPerQuiz ?? 0;
+
     // 10 вопросов на уровень (MVP)
     final questions = await _loadQuestionsWithRetry();
 
@@ -887,10 +1157,12 @@ class _QuizScreenState extends State<QuizScreen> {
     _autoNextTimer?.cancel();
     _autoNextScheduled = false;
 
-    _remainingSec = _QuizSessionFactory.timePerQuestionSec;
+    // FIX #5: Apply passive timer bonus from role skills
+    _remainingSec = _QuizSessionFactory.timePerQuestionSec + _passiveBonuses.timerBonusSec.floor();
     _state = _QState.awaitingAnswer;
     _selectedDisplayIndex = null;
     _disabledDisplayOptions.clear();
+    _shieldActive = false;
     _questionStartedAtMs = DateTime.now().millisecondsSinceEpoch;
 
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -945,7 +1217,16 @@ class _QuizScreenState extends State<QuizScreen> {
     final q = _currentQuestion();
     final order = _orderFor(q);
     final origIdx = order[displayIndex];
-    final isCorrect = q.answers[origIdx].correct;
+    var isCorrect = q.answers[origIdx].correct;
+
+    // FIX #5: Shield absorbs one wrong answer
+    if (!isCorrect && _shieldActive) {
+      _shieldActive = false;
+      isCorrect = true; // shield absorbs the mistake
+    }
+
+    // FIX #6: SFX on answer
+    AudioManager.instance.playSfx(isCorrect ? Sfx.correct : Sfx.wrong);
 
     _pauseTimer();
 
@@ -966,7 +1247,7 @@ class _QuizScreenState extends State<QuizScreen> {
     });
   }
 
-  void _useHelperRemoveOneWrong() {
+  void _useHelperFiftyFifty() {
     if (_state != _QState.awaitingAnswer) return;
     if (_helperUsesRemaining <= 0) return;
 
@@ -974,19 +1255,75 @@ class _QuizScreenState extends State<QuizScreen> {
     final order = _orderFor(q);
     final correctD = _correctDisplayIndex(q, order);
 
-    int? candidate;
+    final candidates = <int>[];
     for (int i = 0; i < 4; i++) {
       if (i == correctD) continue;
       if (_disabledDisplayOptions.contains(i)) continue;
-      candidate = i;
-      break;
+      candidates.add(i);
     }
-    if (candidate == null) return;
+    if (candidates.isEmpty) return;
+    final toDisable = candidates.length <= 2 ? candidates : candidates.take(2).toList();
 
     setState(() {
-      _disabledDisplayOptions.add(candidate!);
+      _disabledDisplayOptions.addAll(toDisable);
       _helperUsesRemaining = max(0, _helperUsesRemaining - 1);
     });
+    AnalyticsService.instance.logHelperUsed(helperType: 'fifty_fifty');
+  }
+
+  // FIX #5: Use role-specific active ability
+  void _useRoleAbility() {
+    if (_state != _QState.awaitingAnswer) return;
+    if (_roleAbilityUsesRemaining <= 0) return;
+    final skill = _activeSkill;
+    if (skill == null) return;
+
+    switch (skill.type) {
+      case 'fifty_fifty':
+        // Enhanced 50/50: remove up to (1 + power/2) wrong answers
+        final q = _currentQuestion();
+        final order = _orderFor(q);
+        final correctD = _correctDisplayIndex(q, order);
+        final candidates = <int>[];
+        for (int i = 0; i < 4; i++) {
+          if (i == correctD) continue;
+          if (_disabledDisplayOptions.contains(i)) continue;
+          candidates.add(i);
+        }
+        if (candidates.isEmpty) return;
+        candidates.shuffle();
+        final toRemove = min(candidates.length, max(2, 1 + skill.power ~/ 2));
+        final toDisable = candidates.take(toRemove).toList();
+        setState(() {
+          _disabledDisplayOptions.addAll(toDisable);
+          _roleAbilityUsesRemaining = max(0, _roleAbilityUsesRemaining - 1);
+        });
+        break;
+
+      case 'extra_time':
+        // Add bonus seconds to current timer
+        final bonus = 5 + skill.power * 2;
+        setState(() {
+          _remainingSec += bonus;
+          _roleAbilityUsesRemaining = max(0, _roleAbilityUsesRemaining - 1);
+        });
+        break;
+
+      case 'shield':
+        // Shield: next wrong answer won't count as wrong
+        setState(() {
+          _shieldActive = true;
+          _roleAbilityUsesRemaining = max(0, _roleAbilityUsesRemaining - 1);
+        });
+        break;
+
+      default:
+        // Fallback: generic 50/50
+        _useHelperFiftyFifty();
+        setState(() {
+          _roleAbilityUsesRemaining = max(0, _roleAbilityUsesRemaining - 1);
+        });
+    }
   }
 
   Future<void> _onNext() async {
@@ -1017,10 +1354,9 @@ class _QuizScreenState extends State<QuizScreen> {
     final correctD = _correctDisplayIndex(q, order);
 
     final answered = _state != _QState.awaitingAnswer;
-    final timedOut = _state == _QState.answeredByTimeout;
 
-    // факт: только после ответа и только если ответ правильный
-    final showFact = answered && !timedOut && (_answersLog.isNotEmpty && _answersLog.last.isCorrect);
+    // FIX #4: Show fact after ANY answer (correct, wrong, or timeout)
+    final showFact = answered && q.fact.isNotEmpty;
 
     return PopScope(
       canPop: false,
@@ -1059,10 +1395,14 @@ class _QuizScreenState extends State<QuizScreen> {
                     ),
                     const SizedBox(height: 12),
 
-                    _HelperStub(
+                    _HelperBar(
                       enabled: !answered,
                       usesRemaining: _helperUsesRemaining,
-                      onTap: _useHelperRemoveOneWrong,
+                      onTapFiftyFifty: _useHelperFiftyFifty,
+                      // FIX #5: Wire role ability
+                      roleAbilityLabel: _activeSkill?.name,
+                      roleAbilityEnabled: !answered && _roleAbilityUsesRemaining > 0,
+                      onTapRoleAbility: _useRoleAbility,
                     ),
                     const SizedBox(height: 8),
 
@@ -1102,7 +1442,7 @@ class _QuizScreenState extends State<QuizScreen> {
                               width: double.infinity,
                               child: ElevatedButton(
                                 onPressed: _onNext,
-                                child: Text(_idx == session.questionCount - 1 ? 'Результат' : 'Далее'),
+                                child: Text(_idx == session.questionCount - 1 ? 'Результаты' : 'Далее'),
                               ),
                             )
                           : const SizedBox.shrink(key: ValueKey('next_empty')),
@@ -1126,6 +1466,119 @@ class _QuizScreenState extends State<QuizScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class ResultsScreen extends StatefulWidget {
+  final int correctCount;
+  final int totalQuestions;
+  final int stars;
+  final bool isLastLevel;
+
+  const ResultsScreen({
+    super.key,
+    required this.correctCount,
+    required this.totalQuestions,
+    required this.stars,
+    required this.isLastLevel,
+  });
+
+  @override
+  State<ResultsScreen> createState() => _ResultsScreenState();
+}
+
+class _ResultsScreenState extends State<ResultsScreen> {
+  int _visibleStars = 0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 120), (t) {
+      if (!mounted) return;
+      if (_visibleStars >= widget.stars) {
+        t.cancel();
+        return;
+      }
+      setState(() => _visibleStars += 1);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return WillPopScope(
+      onWillPop: () async => false,
+      child: Dialog(
+        backgroundColor: const Color(0xFF1B1E2B),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Результаты',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Правильных ответов: ${widget.correctCount} из ${widget.totalQuestions}',
+                style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(3, (i) {
+                  final filled = i < _visibleStars;
+                  return AnimatedOpacity(
+                    duration: const Duration(milliseconds: 180),
+                    opacity: filled ? 1 : 0.25,
+                    child: Icon(
+                      filled ? Icons.star : Icons.star_border,
+                      color: const Color(0xFFFFD66B),
+                      size: 28,
+                    ),
+                  );
+                }),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).pop('home'),
+                      child: const Text('Домой'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).pop('retry'),
+                      child: const Text('Заново'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).pop('next'),
+                  child: Text(widget.isLastLevel ? 'Далее' : 'Далее'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1275,38 +1728,80 @@ class _AnswersGrid extends StatelessWidget {
   }
 }
 
-class _HelperStub extends StatelessWidget {
+class _HelperBar extends StatelessWidget {
   final bool enabled;
   final int usesRemaining;
-  final VoidCallback onTap;
+  final VoidCallback onTapFiftyFifty;
+  // FIX #5: Role ability button
+  final String? roleAbilityLabel;
+  final bool roleAbilityEnabled;
+  final VoidCallback? onTapRoleAbility;
 
-  const _HelperStub({
+  const _HelperBar({
     required this.enabled,
     required this.usesRemaining,
-    required this.onTap,
+    required this.onTapFiftyFifty,
+    this.roleAbilityLabel,
+    this.roleAbilityEnabled = false,
+    this.onTapRoleAbility,
   });
 
   @override
   Widget build(BuildContext context) {
     final canUse = enabled && usesRemaining > 0;
+    return Row(
+      children: [
+        Expanded(
+          child: _HelperButton(
+            label: '50/50',
+            enabled: canUse,
+            onTap: onTapFiftyFifty,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _HelperButton(
+            label: roleAbilityLabel ?? 'Способность',
+            enabled: roleAbilityEnabled,
+            onTap: onTapRoleAbility ?? () {},
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HelperButton extends StatelessWidget {
+  final String label;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _HelperButton({
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return Opacity(
       opacity: enabled ? 1 : 0.4,
       child: InkWell(
-        onTap: canUse ? onTap : null,
-        borderRadius: BorderRadius.circular(18),
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(16),
         child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(12),
+          height: 48,
+          alignment: Alignment.center,
           decoration: BoxDecoration(
             color: const Color(0xF2FFFFFF),
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(color: const Color(0x22000000)),
             boxShadow: const [
-              BoxShadow(blurRadius: 12, offset: Offset(0, 6), color: Color(0x14000000)),
+              BoxShadow(blurRadius: 10, offset: Offset(0, 5), color: Color(0x14000000)),
             ],
           ),
           child: Text(
-            'Helper: убрать 1 неверный ответ ($usesRemaining)',
+            label,
             style: const TextStyle(color: Color(0xFF1C1F2A), fontWeight: FontWeight.w800),
           ),
         ),

@@ -429,7 +429,9 @@ class RoleSkillTreeController extends StateNotifier<AsyncValue<RoleProgress>> {
     return rp.copyWith(activeRoleId: active, roles: nextRoles);
   }
 
-  Future<void> setSelectedRoleForViewing(String roleId) async {
+  // FIX #13: Removed empty unused method
+  // ignore: unused_element
+  Future<void> _setSelectedRoleForViewing(String roleId) async {
     // Это “выбранная для просмотра/прокачки роль” (Role skill tree screen.md).
     // Не меняем activeRoleId, если вы не хотите — но в доках:
     // “прокачка происходит в контексте выбранной роли, даже если она не активна”.

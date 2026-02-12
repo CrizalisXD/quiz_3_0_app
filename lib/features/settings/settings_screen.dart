@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:quiz_3_0_app/core/app_state.dart';
+import 'package:quiz_3_0_app/core/audio/audio_manager.dart';
+import 'package:quiz_3_0_app/core/iap/iap_manager.dart';
 import 'package:quiz_3_0_app/core/widgets/app_back_button.dart';
 
 /// -----------------------------
@@ -164,6 +166,33 @@ class NoopSettingsApplier implements SettingsApplier {
   void applyVibration({required bool enabled}) {}
 }
 
+// FIX #6/#8: Real applier that connects to AudioManager
+class RealSettingsApplier implements SettingsApplier {
+  @override
+  void applyLanguage({required String language}) {
+    // TODO: wire to localization system when implemented
+  }
+
+  @override
+  void applyMusic({required bool enabled, required double volume}) {
+    final am = AudioManager.instance;
+    am.setMuted(!enabled);
+    am.setBgmVolume(volume);
+  }
+
+  @override
+  void applySfx({required bool enabled, required double volume}) {
+    final am = AudioManager.instance;
+    am.setSfxMuted(!enabled);
+    am.setSfxVolume(volume);
+  }
+
+  @override
+  void applyVibration({required bool enabled}) {
+    // TODO: wire to HapticFeedback service
+  }
+}
+
 /// -----------------------------
 /// Controller (Riverpod)
 /// -----------------------------
@@ -173,9 +202,7 @@ final settingsStoreProvider = FutureProvider<SettingsStore>((ref) async {
 });
 
 final settingsApplierProvider = Provider<SettingsApplier>((ref) {
-  // Замените на реальный applier:
-  // return ref.watch(audioControllerProvider);
-  return NoopSettingsApplier();
+  return RealSettingsApplier();
 });
 
 class SettingsController extends StateNotifier<AsyncValue<AppSettings>> {
@@ -599,12 +626,36 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   Widget _systemCard(BuildContext context) {
-    // Версия: в реальном проекте подключите package_info_plus.
-    // В доках: только информативно.
-    return const Card(
-      child: ListTile(
-        title: Text('App version'),
-        subtitle: Text('v1.0.0'),
+    return Card(
+      child: Column(
+        children: [
+          const ListTile(
+            title: Text('App version'),
+            subtitle: Text('v1.0.0'),
+          ),
+          const Divider(height: 1),
+          // FIX #8: Restore purchases button (App Store guideline)
+          ListTile(
+            leading: const Icon(Icons.restore),
+            title: const Text('Restore Purchases'),
+            onTap: () async {
+              try {
+                await IapManager.instance.restorePurchases();
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Purchases restored')),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Restore failed: $e')),
+                  );
+                }
+              }
+            },
+          ),
+        ],
       ),
     );
   }

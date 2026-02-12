@@ -6,6 +6,7 @@ import 'package:quiz_3_0_app/core/app_state.dart';
 import 'package:quiz_3_0_app/core/leveling.dart';
 import 'package:quiz_3_0_app/core/secure_session_store.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
+import 'package:quiz_3_0_app/core/utils/avatar_utils.dart';
 import 'package:quiz_3_0_app/core/widgets/app_back_button.dart';
 
 /// =======================
@@ -160,6 +161,7 @@ class ProfileAggregates {
 class ProfileMath {
   static ProfileAggregates compute(Map<String, dynamic> snapshot) {
     final progress = snapshot['progress'];
+    final stats = (snapshot['stats'] is Map) ? Map<String, dynamic>.from(snapshot['stats'] as Map) : <String, dynamic>{};
     if (progress is! Map) {
       return const ProfileAggregates(
         totalPlays: 0,
@@ -196,7 +198,7 @@ class ProfileMath {
       final levels = city['levels'];
       if (levels is! Map) continue;
 
-      for (int i = 1; i <= 10; i++) {
+      for (int i = 1; i <= 5; i++) {
         final node = levels['$i'];
         if (node is! Map) continue;
 
@@ -220,22 +222,28 @@ class ProfileMath {
       }
     }
 
-    final avgCorrectPct = countedLevelsForCorrect == 0
-        ? 0.0
-        : (sumBestCorrect / countedLevelsForCorrect) / 10.0 * 100.0;
+    final totalAnswers = (stats['totalAnswers'] as num?)?.toInt() ?? 0;
+    final totalCorrect = (stats['totalCorrect'] as num?)?.toInt() ?? 0;
+    final totalAnswerMs = (stats['totalAnswerMs'] as num?)?.toInt() ?? 0;
+    final bestStreak = (stats['bestStreak'] as num?)?.toInt() ?? 0;
+    final levelsCompleted = (stats['levelsCompleted'] as num?)?.toInt();
 
-    final avgAnswerSec = countedLevelsForTime == 0
-        ? 0.0
-        : (sumBestTimeMs / countedLevelsForTime) / 10.0 / 1000.0;
+    final avgCorrectPct = totalAnswers > 0
+        ? (totalCorrect / totalAnswers) * 100.0
+        : (countedLevelsForCorrect == 0 ? 0.0 : (sumBestCorrect / countedLevelsForCorrect) / 10.0 * 100.0);
 
-    // “Лучшая серия без ошибок” как отдельная метрика в контракте не хранится.
-    // Не выдумываем: возвращаем 0 и на UI показываем “—”.
+    final avgAnswerSec = totalAnswers > 0
+        ? (totalAnswerMs / totalAnswers) / 1000.0
+        : (countedLevelsForTime == 0 ? 0.0 : (sumBestTimeMs / countedLevelsForTime) / 10.0 / 1000.0);
+
+    final totalPlays = (levelsCompleted != null && levelsCompleted > 0) ? levelsCompleted : plays;
+
     return ProfileAggregates(
-      totalPlays: plays,
+      totalPlays: totalPlays,
       perfectLevels: perfect,
       avgCorrectPctApprox: avgCorrectPct,
       avgAnswerSecApprox: avgAnswerSec,
-      bestMistakeFreeSeries: 0,
+      bestMistakeFreeSeries: bestStreak,
     );
   }
 
@@ -251,7 +259,7 @@ class ProfileMath {
       if (city is! Map) continue;
       final levels = city['levels'];
       if (levels is! Map) continue;
-      for (int i = 1; i <= 10; i++) {
+      for (int i = 1; i <= 5; i++) {
         final node = levels['$i'];
         if (node is Map) sum += ((node['bestStars'] as num?)?.toInt() ?? 0);
       }
@@ -259,18 +267,16 @@ class ProfileMath {
     return sum;
   }
 
+  // FIX #9: achievements are stored flat: snap['achievements'][achievementId] = {status: ...}
   static int achievementsUnlockedCount(Map<String, dynamic> snapshot) {
     final ach = snapshot['achievements'];
     if (ach is! Map) return 0;
-    final progress = ach['progress'];
-    if (progress is! Map) return 0;
 
     int count = 0;
-    for (final entry in progress.entries) {
+    for (final entry in ach.entries) {
       final node = entry.value;
       if (node is! Map) continue;
       final status = node['status'];
-      // в контракте встречается in_progress / unlocked / claimed (или аналогичные)
       if (status == 'unlocked' || status == 'claimed') count++;
     }
     return count;
@@ -349,6 +355,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   String _roleIconAsset(String roleId) => 'assets/roles/$roleId.png';
+
+  // FIX #7: Delegate to shared AvatarUtils
+  String _avatarAssetPath(String avatarId, String roleId) =>
+      AvatarUtils.assetPath(avatarId, roleId);
 
   @override
   Widget build(BuildContext context) {
@@ -440,7 +450,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     _Card(
                       child: Column(
                         children: [
-                          _AvatarBig(asset: avatarId != null ? 'assets/avatars/$avatarId.png' : null),
+                          _AvatarBig(asset: avatarId != null ? _avatarAssetPath(avatarId, roleId) : null),
                           const SizedBox(height: 10),
                           Text(name,
                               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 20)),
@@ -510,17 +520,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           _StatRow(
                             label: 'Средний % правильных',
                             value: aggr.totalPlays == 0 ? '—' : '${aggr.avgCorrectPctApprox.toStringAsFixed(0)}%',
-                            hint: aggr.totalPlays == 0 ? null : '≈ по лучшим результатам',
+                            hint: null,
                           ),
                           _StatRow(
                             label: 'Лучшая серия без ошибок',
-                            value: '—',
-                            hint: 'нет данных в текущем контракте',
+                            value: aggr.bestMistakeFreeSeries == 0 ? '—' : '${aggr.bestMistakeFreeSeries}',
+                            hint: null,
                           ),
                           _StatRow(
                             label: 'Среднее время ответа',
                             value: aggr.totalPlays == 0 ? '—' : '${aggr.avgAnswerSecApprox.toStringAsFixed(1)}s',
-                            hint: aggr.totalPlays == 0 ? null : '≈ по bestTimeMs/10',
+                            hint: null,
                           ),
                           _StatRow(label: 'Идеальных уровней (3★)', value: '${aggr.perfectLevels}'),
                         ],
@@ -596,7 +606,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: Column(
                         children: _countriesMvp.map((c) {
                           final earnedStars = ProfileMath.countryEarnedStars(snap, c);
-                          const maxStars = 150; // 50*3
+                          const maxStars = 75; // 25*3
                           final pct = ((earnedStars / maxStars) * 100).clamp(0.0, 100.0);
 
                           return _CountryRow(

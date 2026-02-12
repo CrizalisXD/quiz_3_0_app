@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:quiz_3_0_app/core/storage_keys.dart';
+import 'package:quiz_3_0_app/core/utils/avatar_utils.dart';
 /// ============
 /// ROUTES (см. "Общая схема маршрутов")
 /// ============
@@ -568,9 +569,9 @@ class _CreateCharacterScreenState extends State<CreateCharacterScreen> {
     );
   }
 
-  // Конвенция ассетов (можете заменить под ваш проект)
-  // FIX: pubspec.yaml включает assets/ui/avatars/
-  String _avatarAssetPath(String avatarId) => 'assets/ui/avatars/$avatarId.png';
+  // FIX #7/#8: Delegate to shared AvatarUtils (with roleId fallback)
+  String _avatarAssetPath(String avatarId) =>
+      AvatarUtils.assetPath(avatarId, _selectedRole?.roleId);
 }
 
 /// ===== UI components =====

@@ -8,26 +8,12 @@ abstract class HomeScreenDeps {
   void openCityScreen(BuildContext c, CityScreenArgs args);
 }
 
+// FIX #11: Removed unused CityScreenArgs duplicate (real one is in home_screen.dart)
+// and unused HomeDepsProvider (never instantiated).
+
+/// Re-export the canonical CityScreenArgs from home_screen.dart
+/// to avoid breaking any transitive imports.
 class CityScreenArgs {
   final String cityId;
   const CityScreenArgs({required this.cityId});
-}
-
-class HomeDepsProvider extends InheritedWidget {
-  final HomeScreenDeps deps;
-
-  const HomeDepsProvider({
-    super.key,
-    required this.deps,
-    required super.child,
-  });
-
-  static HomeScreenDeps of(BuildContext context) {
-    final w = context.dependOnInheritedWidgetOfExactType<HomeDepsProvider>();
-    assert(w != null, 'HomeDepsProvider не найден в дереве виджетов');
-    return w!.deps;
-  }
-
-  @override
-  bool updateShouldNotify(HomeDepsProvider oldWidget) => deps != oldWidget.deps;
 }

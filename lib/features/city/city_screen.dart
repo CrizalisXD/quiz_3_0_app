@@ -409,6 +409,8 @@ class _CityScreenBody extends StatelessWidget {
                             );
                             return;
                           }
+                          final stableId =
+                              (args.cityIds.isNotEmpty && args.cityIds.length >= cityIndex) ? args.cityIds[cityIndex - 1] : null;
 
                           Navigator.of(context).push(
                             AnimationRoutes.cardToTopArea(
@@ -421,6 +423,7 @@ class _CityScreenBody extends StatelessWidget {
                                   cityId: cityId,
                                   cityName: _cityName(cityIndex),
                                   cityArtAsset: _cityArtAsset(cityId, cityIndex),
+                                  cityStableId: stableId,
                                 ),
                               ),
                             ),

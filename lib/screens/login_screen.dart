@@ -21,6 +21,7 @@ import 'package:quiz_3_0_app/features/city/city_screen.dart';
 import 'package:quiz_3_0_app/features/levels/level_screen.dart';
 import 'package:quiz_3_0_app/features/quiz/quiz_screen.dart';
 import 'package:quiz_3_0_app/features/shop/shop_screen.dart';
+import 'package:quiz_3_0_app/features/achievements/achievements_screen.dart';
 
 /// =======================
 /// ROUTES (см. "Общая схема маршрутов")
@@ -930,7 +931,8 @@ class QuizApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ProviderScope(
-      child: MaterialApp(
+      child: _AppContainerCapture(
+        child: MaterialApp(
         debugShowCheckedModeBanner: false,
         initialRoute: AppRoutes.login,
         navigatorObservers: [home.routeObserver],
@@ -941,91 +943,101 @@ class QuizApp extends StatelessWidget {
           CityScreen.routeName: (_) => const CityScreen(),
           QuizScreen.routeName: (_) => const QuizScreen(),
           ShopScreen.routeName: (_) => const ShopScreen(),
+          AchievementsScreen.routeName: (_) => const AchievementsScreen(),
 
           // FIX: вернуть /levels, иначе CityScreen не откроет уровни -> Quiz тоже не откроется
           LevelScreen.routeName: (_) => const LevelScreen(),
 
           AppRoutes.createCharacter: (_) => const cc.CreateCharacterScreen(),
         },
+        // FIX #4/#5: Use AnimationRoutes for consistent transitions
         onGenerateRoute: (settings) {
           switch (settings.name) {
             case AppRoutes.login:
-              return MaterialPageRoute(builder: (_) => const LoginScreen());
+              return AnimationRoutes.fade(page: const LoginScreen(), settings: settings);
 
             case AppRoutes.register:
-            final initialEmail = settings.arguments is String ? settings.arguments as String : null;
-              return MaterialPageRoute(builder: (_) => reg.RegistrationScreen(initialEmail: initialEmail));
+              final initialEmail = settings.arguments is String ? settings.arguments as String : null;
+              return AnimationRoutes.fade(page: reg.RegistrationScreen(initialEmail: initialEmail), settings: settings);
 
             case AppRoutes.createCharacter:
-              return MaterialPageRoute(builder: (_) => const cc.CreateCharacterScreen());
+              return AnimationRoutes.fade(page: const cc.CreateCharacterScreen(), settings: settings);
 
             case AppRoutes.home:
-              return MaterialPageRoute(
-                builder: (_) => home.HomeScreen(
-                  deps: HomeDepsImpl(),
-                ),
+              return AnimationRoutes.fade(
+                page: home.HomeScreen(deps: HomeDepsImpl()),
+                settings: settings,
               );
 
-            // (можно оставить как есть или удалить этот case — routes уже покрывает /settings)
             case AppRoutes.settings:
-              return MaterialPageRoute(builder: (_) => const SettingsScreen());
+              return AnimationRoutes.fadeSlide(page: const SettingsScreen(), settings: settings);
 
             case AppRoutes.shop:
-              // FIX: реальный магазин + аргументы (String/Map поддерживаются внутри ShopScreenArgs.parse)
-              return MaterialPageRoute(builder: (_) => const ShopScreen());
+              return AnimationRoutes.fadeSlide(page: const ShopScreen(), settings: settings);
 
             case AppRoutes.achievements:
-              return MaterialPageRoute(builder: (_) => const _StubScreen(title: 'Achievements'));
+              return AnimationRoutes.fadeSlide(page: const AchievementsScreen(), settings: settings);
 
             case AppRoutes.profile:
-              return MaterialPageRoute(
-                builder: (_) => prof.ProfileScreen(
-                  deps: ProfileDepsImpl(),
-                ),
+              return AnimationRoutes.fadeSlide(
+                page: prof.ProfileScreen(deps: ProfileDepsImpl()),
+                settings: settings,
               );
 
-            // ОСТАВЛЯЕМ ОДИН case, т.к. routeName == AppRoutes.roleSkillTree
             case AppRoutes.roleSkillTree:
-              return MaterialPageRoute(builder: (_) => const RoleSkillTreeScreen());
+              return AnimationRoutes.fadeSlide(page: const RoleSkillTreeScreen(), settings: settings);
 
             case AppRoutes.countryStats:
-            final countryId = settings.arguments is String ? settings.arguments as String : null;
-              return MaterialPageRoute(
-                builder: (_) => _StubScreen(title: 'Country Stats', subtitle: countryId),
+              final countryId = settings.arguments is String ? settings.arguments as String : null;
+              return AnimationRoutes.fadeSlide(
+                page: _StubScreen(title: 'Country Stats', subtitle: countryId),
+                settings: settings,
               );
 
             case AppRoutes.collections:
-              return MaterialPageRoute(builder: (_) => const _StubScreen(title: 'Collections'));
+              return AnimationRoutes.fadeSlide(page: const _StubScreen(title: 'Collections'), settings: settings);
 
             case AppRoutes.city:
-            final args = settings.arguments is home.CityScreenArgs ? settings.arguments as home.CityScreenArgs : null;
-              return MaterialPageRoute(
-                builder: (_) => _StubScreen(
+              final args = settings.arguments is home.CityScreenArgs ? settings.arguments as home.CityScreenArgs : null;
+              return AnimationRoutes.cardToTopArea(
+                page: _StubScreen(
                   title: 'City',
                   subtitle: args == null
                       ? null
                       : 'countryId=${args.countryId}\ncountryName=${args.countryName}',
                 ),
+                settings: settings,
               );
 
             // SAFETY: если где-то навигация не через routes-map
             case LevelScreen.routeName:
-              return MaterialPageRoute(builder: (_) => const LevelScreen());
+              return AnimationRoutes.cardToTopArea(page: const LevelScreen(), settings: settings);
 
             case QuizScreen.routeName:
-              return MaterialPageRoute(builder: (_) => const QuizScreen());
+              return AnimationRoutes.levelToQuiz(page: const QuizScreen(), settings: settings);
 
             default:
-              return MaterialPageRoute(
-                builder: (_) => _StubScreen(
-                  title: 'Not Found',
-                  subtitle: settings.name,
-                ),
+              return AnimationRoutes.fadeSlide(
+                page: _StubScreen(title: 'Not Found', subtitle: settings.name),
+                settings: settings,
               );
           }
         },
       ),
+      ), // _AppContainerCapture
     );
+  }
+}
+
+/// Captures ProviderContainer so ProfileDepsImpl can read AppState.
+class _AppContainerCapture extends ConsumerWidget {
+  final Widget child;
+  const _AppContainerCapture({required this.child});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    _globalContainer = ProviderScope.containerOf(context);
+    return child;
   }
 }
 
@@ -1054,14 +1066,17 @@ class HomeDepsImpl implements home.HomeScreenDeps {
   }
 }
 
-// ===== INTEGRATION POINT: appStateProvider (обязательно под проект) =====
-// Подмените на вашу реальную систему состояния приложения (idle/quizActive/results).
-// Это должно отражать реальный runtime state, чтобы запреты во время Quiz были гарантированы.
-AppState Function() appStateProvider = () => AppState.idle;
+// FIX #14: Removed dead appStateProvider function.
+// The real provider is the Riverpod appStateProvider from core/app_state.dart.
+
+/// Global container reference — set by the ProviderScope in QuizApp.build.
+ProviderContainer? _globalContainer;
 
 class ProfileDepsImpl implements prof.ProfileScreenDeps {
   @override
-  AppState get appState => appStateProvider();
+  AppState get appState {
+    return _globalContainer?.read(appStateProvider) ?? AppState.idle;
+  }
 
   @override
   void back(BuildContext context) => Navigator.of(context).pop();
