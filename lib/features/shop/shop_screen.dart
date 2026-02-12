@@ -11,6 +11,7 @@ import 'package:quiz_3_0_app/core/app_state.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
 import 'package:quiz_3_0_app/core/utils/avatar_utils.dart';
 import 'package:quiz_3_0_app/core/utils/energy_utils.dart';
+import 'package:quiz_3_0_app/core/widgets/kumo_app_bar.dart';
 
 class ShopScreen extends ConsumerStatefulWidget {
   static const routeName = '/shop';
@@ -460,15 +461,17 @@ class _ShopScreenState extends ConsumerState<ShopScreen> with SingleTickerProvid
 
     return Scaffold(
       backgroundColor: const Color(0xFF0E0F12),
+      appBar: KumoAppBar(
+        title: 'Магазин',
+        trailing: IconButton(
+          icon: const Icon(Icons.settings, color: Colors.white70),
+          onPressed: () => Navigator.of(context).pushNamed('/settings'),
+        ),
+      ),
       body: SafeArea(
+        top: false,
         child: Column(
           children: [
-            _TopHeader(
-              title: 'Магазин',
-              onBack: () => Navigator.of(context).maybePop(),
-              onSettings: () => Navigator.of(context).pushNamed('/settings'),
-            ),
-
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
               child: TabBar(
@@ -599,69 +602,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> with SingleTickerProvid
 /// -------------------------
 /// UI bits
 /// -------------------------
-class _TopHeader extends StatelessWidget {
-  final String title;
-  final VoidCallback onBack;
-  final VoidCallback onSettings;
 
-  const _TopHeader({
-    required this.title,
-    required this.onBack,
-    required this.onSettings,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-      child: Row(
-        children: [
-          _Pressable(
-            onTap: onBack,
-            child: const _IconCapsule(
-              child: Image(
-                image: AssetImage('assets/ui/buttons/back.png'),
-                width: 22,
-                height: 22,
-                fit: BoxFit.contain,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              title,
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 22),
-            ),
-          ),
-          _Pressable(
-            onTap: onSettings,
-            child: const _IconCapsule(child: Icon(Icons.settings, color: Colors.white70)),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _IconCapsule extends StatelessWidget {
-  final Widget child;
-  const _IconCapsule({required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 42,
-      height: 42,
-      decoration: BoxDecoration(
-        color: const Color(0xFF151822),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0x22FFFFFF)),
-      ),
-      child: Center(child: child),
-    );
-  }
-}
+// _IconCapsule removed — no longer needed after KumoAppBar
 
 class _Banner extends StatelessWidget {
   final String text;

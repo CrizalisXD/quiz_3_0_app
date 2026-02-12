@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quiz_3_0_app/core/navigation/animation_routes.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
 import 'package:quiz_3_0_app/core/utils/energy_utils.dart';
+import 'package:quiz_3_0_app/core/widgets/kumo_app_bar.dart';
 import 'package:quiz_3_0_app/features/quiz/quiz_screen.dart';
 
 class LevelScreenArgs {
@@ -138,10 +139,16 @@ class _LevelScreenState extends State<LevelScreen> {
       );
     }
 
-    final cityPct = _cityProgress!['completionPct'] as int? ?? 0;
+    // Strip trailing digits from city name: "Tokyo 1" → "Tokyo"
+    final cleanCityName = a.cityName.replaceAll(RegExp(r'\s*\d+\s*$'), '').trim();
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0E0F12),
+      backgroundColor: const Color(0xFFF4F6FA),
+      appBar: KumoAppBar(
+        title: cleanCityName,
+        lightTheme: true,
+        backButtonSize: 128,
+      ),
       body: Stack(
         children: [
           Positioned.fill(
@@ -154,56 +161,37 @@ class _LevelScreenState extends State<LevelScreen> {
           Positioned.fill(
             child: Container(color: const Color(0xFFFFFFFF).withOpacity(0.55)),
           ),
-          CustomScrollView(
+          ListView.separated(
             physics: const ClampingScrollPhysics(),
-            slivers: [
-              SliverPersistentHeader(
-                pinned: false,
-                delegate: _CityHeaderDelegate(
-                  minExtentPx: 60,
-                  maxExtentPx: 120,
-                  heroTag: '${a.cityId}_header',
-                  cityName: a.cityName,
-                  pct: cityPct,
-                  artAsset: a.cityArtAsset,
-                  onBack: () => Navigator.of(context).maybePop(),
-                  onSettings: () => Navigator.of(context).pushNamed('/settings'),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
-                sliver: SliverList.separated(
-                  itemCount: 5,
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
-                  itemBuilder: (_, i) {
-                    final levelIndex = i + 1;
-                    final bestStars = _bestStars(levelIndex);
-                    final unlocked = _isLevelUnlocked(levelIndex);
-                    final levelArts = _levelArtCandidates(a, levelIndex);
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+            itemCount: 5,
+            separatorBuilder: (_, __) => const SizedBox(height: 12),
+            itemBuilder: (_, i) {
+              final levelIndex = i + 1;
+              final bestStars = _bestStars(levelIndex);
+              final unlocked = _isLevelUnlocked(levelIndex);
+              final levelArts = _levelArtCandidates(a, levelIndex);
 
-                    return _StaggeredReveal(
-                      index: i,
-                      child: _LevelCard(
-                        levelIndex: levelIndex,
-                        bestStars: bestStars,
-                        unlocked: unlocked,
-                        artAssets: [
-                          ...levelArts,
-                          if (a.cityArtAsset != null) a.cityArtAsset!,
-                        ],
-                        onTap: () {
-                          if (!unlocked) {
-                            _snack('Пройди предыдущий уровень минимум на 1★');
-                            return;
-                          }
-                          _startLevel(levelIndex);
-                        },
-                      ),
-                    );
+              return _StaggeredReveal(
+                index: i,
+                child: _LevelCard(
+                  levelIndex: levelIndex,
+                  bestStars: bestStars,
+                  unlocked: unlocked,
+                  artAssets: [
+                    ...levelArts,
+                    if (a.cityArtAsset != null) a.cityArtAsset!,
+                  ],
+                  onTap: () {
+                    if (!unlocked) {
+                      _snack('Пройди предыдущий уровень минимум на 1★');
+                      return;
+                    }
+                    _startLevel(levelIndex);
                   },
                 ),
-              ),
-            ],
+              );
+            },
           ),
         ],
       ),
@@ -555,130 +543,7 @@ class _LevelScreenState extends State<LevelScreen> {
   }
 }
 
-class _CityHeaderDelegate extends SliverPersistentHeaderDelegate {
-  final double minExtentPx;
-  final double maxExtentPx;
-  final String heroTag;
-  final String cityName;
-  final int pct;
-  final String? artAsset;
-  final VoidCallback onBack;
-  final VoidCallback onSettings;
-
-  _CityHeaderDelegate({
-    required this.minExtentPx,
-    required this.maxExtentPx,
-    required this.heroTag,
-    required this.cityName,
-    required this.pct,
-    required this.artAsset,
-    required this.onBack,
-    required this.onSettings,
-  });
-
-  @override
-  double get minExtent => minExtentPx;
-
-  @override
-  double get maxExtent => maxExtentPx;
-
-  @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    final t = (shrinkOffset / (maxExtentPx - minExtentPx)).clamp(0.0, 1.0);
-    final radius = lerpDouble(22, 14, t)!;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 10),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (artAsset != null)
-              Image.asset(artAsset!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: Colors.black12))
-            else
-              Container(color: Colors.black12),
-            Container(color: Colors.black.withOpacity(0.2)),
-            SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    _HeaderIconButton(
-                      onTap: onBack,
-                      child: Image.asset(
-                        'assets/ui/buttons/back.png',
-                        width: 60,
-                        height: 60,
-                        fit: BoxFit.contain,
-                      ),
-                    ),
-                    _HeaderIconButton(
-                      onTap: onSettings,
-                      child: Image.asset(
-                        'assets/ui/icons/settings.png',
-                        width: 60,
-                        height: 60,
-                        fit: BoxFit.contain,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 14,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(
-                      cityName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text('$pct%', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  @override
-  bool shouldRebuild(covariant _CityHeaderDelegate old) {
-    return old.cityName != cityName || old.pct != pct || old.artAsset != artAsset || old.minExtentPx != minExtentPx;
-  }
-}
-
-class _HeaderIconButton extends StatelessWidget {
-  final Widget child;
-  final VoidCallback onTap;
-
-  const _HeaderIconButton({required this.child, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onTap: onTap,
-      child: SizedBox(
-        width: 88,
-        height: 88,
-        child: Center(child: child),
-      ),
-    );
-  }
-}
+// _CityHeaderDelegate removed — replaced by KumoAppBar
 
 class _LevelCard extends StatelessWidget {
   final int levelIndex;

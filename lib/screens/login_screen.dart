@@ -1,16 +1,11 @@
 import 'dart:convert';
 import 'dart:math';
-import 'package:bcrypt/bcrypt.dart';
-import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart'; // ADD
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:quiz_3_0_app/validation/asset_validation.dart'; // ADD
 
-import 'package:quiz_3_0_app/core/app_state.dart';
-import 'package:quiz_3_0_app/core/secure_session_store.dart';
-import 'package:quiz_3_0_app/core/storage_keys.dart';
-import 'package:quiz_3_0_app/core/navigation/animation_routes.dart';
 import 'package:quiz_3_0_app/features/home/home_screen.dart' as home;
 import 'package:quiz_3_0_app/features/profile/profile_screen.dart' as prof;
 import 'package:quiz_3_0_app/features/profile/create_character_screen.dart' as cc;
@@ -21,7 +16,6 @@ import 'package:quiz_3_0_app/features/city/city_screen.dart';
 import 'package:quiz_3_0_app/features/levels/level_screen.dart';
 import 'package:quiz_3_0_app/features/quiz/quiz_screen.dart';
 import 'package:quiz_3_0_app/features/shop/shop_screen.dart';
-import 'package:quiz_3_0_app/features/achievements/achievements_screen.dart';
 
 /// =======================
 /// ROUTES (см. "Общая схема маршрутов")
@@ -124,14 +118,27 @@ class SessionModel {
 }
 
 /// =======================
+/// LOCAL STORAGE KEYS (SyncPolicy_LocalOnly.md)
+/// =======================
+class LocalKeys {
+  // Храним целиком "localStorage.session" как JSON
+  static const sessionJson = 'localStorage.session';
+  // "localStorage.profileSnapshot" как JSON (в MVP это source of truth)
+  static const profileSnapshotJson = 'localStorage.profileSnapshot';
+
+  // NEW: одноразовый флаг "только что вышли" — чтобы не сработал auto-login
+  static const justSignedOut = 'localStorage.justSignedOut';
+}
+
+/// =======================
 /// LOCAL STORE (MVP)
 /// =======================
 class LocalAuthStore {
   Future<SharedPreferences> get _prefs async => SharedPreferences.getInstance();
-  final SecureSessionStore _sessionStore = const SecureSessionStore();
 
   Future<SessionModel?> readSession() async {
-    final s = await _sessionStore.readSessionJson();
+    final p = await _prefs;
+    final s = p.getString(LocalKeys.sessionJson);
     if (s == null || s.isEmpty) return null;
     try {
       final raw = jsonDecode(s);
@@ -149,19 +156,21 @@ class LocalAuthStore {
   }
 
   Future<void> writeSession(SessionModel session) async {
+    final p = await _prefs;
     final wrapped = {'session': session.toJson()};
-    await _sessionStore.writeSessionJson(jsonEncode(wrapped));
+    await p.setString(LocalKeys.sessionJson, jsonEncode(wrapped));
   }
 
   Future<void> clearSession() async {
-    await _sessionStore.deleteSession();
+    final p = await _prefs;
+    await p.remove(LocalKeys.sessionJson);
   }
 
   /// Проверка наличия персонажа:
   /// профиль хранится как profileSnapshot.character.characterId (см. Data contracts.md)
   Future<bool> hasCharacter() async {
     final p = await _prefs;
-    final s = p.getString(StorageKeys.profileSnapshotJson);
+    final s = p.getString(LocalKeys.profileSnapshotJson);
     if (s == null || s.isEmpty) return false;
     try {
       final raw = jsonDecode(s);
@@ -183,37 +192,9 @@ class LocalAuthStore {
 /// - имитируем сервер: выдаем dummy accessToken на 30 дней
 /// =======================
 class LocalOnlyAuthApi {
-  final reg.LocalAuthDb _db;
-  LocalOnlyAuthApi(this._db);
-
-  bool _isBcryptHash(String hash) => hash.startsWith(r'$2');
-
-  bool _verifyPassword(reg.LocalAccountEntry entry, String password) {
-    if (_isBcryptHash(entry.passHash)) {
-      return BCrypt.checkpw(password, entry.passHash);
-    }
-    if (entry.salt.isEmpty) return false;
-    final legacy = sha256.convert(utf8.encode('${entry.salt}:$password')).toString();
-    return legacy == entry.passHash;
-  }
-
-  Future<void> _migrateLegacyHashIfNeeded(reg.LocalAccountEntry entry, String password) async {
-    if (_isBcryptHash(entry.passHash)) return;
-    final nextHash = BCrypt.hashpw(password, BCrypt.gensalt());
-    await _db.updateAccount(entry.copyWith(passHash: nextHash, salt: ''));
-  }
-
   Future<SessionModel> loginEmail(String email, String password) async {
     // имитация запроса (loadingLogin)
     await Future<void>.delayed(const Duration(milliseconds: 450));
-
-    final normalizedEmail = email.trim().toLowerCase();
-    final account = await _db.findAccount(normalizedEmail);
-    if (account == null || !_verifyPassword(account, password)) {
-      throw StateError('invalid_credentials');
-    }
-
-    await _migrateLegacyHashIfNeeded(account, password);
 
     // можно заменить на реальный backend позже
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -285,224 +266,48 @@ enum LoginUiState {
   error,
 }
 
-enum _AuthRedirect { home, createCharacter }
-
-class LoginViewState {
-  final LoginUiState uiState;
-  final String email;
-  final String password;
-  final String? emailError;
-  final String? passwordError;
-  final String? topInfo;
-  final bool obscure;
-
-  const LoginViewState({
-    this.uiState = LoginUiState.init,
-    this.email = '',
-    this.password = '',
-    this.emailError,
-    this.passwordError,
-    this.topInfo,
-    this.obscure = true,
-  });
-
-  bool get busy =>
-      uiState == LoginUiState.autoLoginCheck ||
-      uiState == LoginUiState.loadingLogin ||
-      uiState == LoginUiState.loadingGuest ||
-      uiState == LoginUiState.loadingOAuth;
-
-  bool get canSubmitEmail => _isValidEmail(email) && password.length >= 6 && !busy;
-
-  LoginViewState copyWith({
-    LoginUiState? uiState,
-    String? email,
-    String? password,
-    String? emailError,
-    String? passwordError,
-    String? topInfo,
-    bool? obscure,
-  }) {
-    return LoginViewState(
-      uiState: uiState ?? this.uiState,
-      email: email ?? this.email,
-      password: password ?? this.password,
-      emailError: emailError,
-      passwordError: passwordError,
-      topInfo: topInfo,
-      obscure: obscure ?? this.obscure,
-    );
-  }
-
-  static bool _isValidEmail(String s) {
-    final re = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
-    return re.hasMatch(s);
-  }
-}
-
-class LoginController extends StateNotifier<LoginViewState> {
-  final LocalAuthStore _store;
-  final LocalOnlyAuthApi _api;
-
-  LoginController({
-    required LocalAuthStore store,
-    required LocalOnlyAuthApi api,
-  })  : _store = store,
-        _api = api,
-        super(const LoginViewState());
-
-  void setEmail(String v) {
-    state = state.copyWith(email: v.trim());
-    _revalidate();
-  }
-
-  void setPassword(String v) {
-    state = state.copyWith(password: v);
-    _revalidate();
-  }
-
-  void toggleObscure() => state = state.copyWith(obscure: !state.obscure);
-
-  void setUiState(LoginUiState s) => state = state.copyWith(uiState: s);
-
-  void _revalidate() {
-    if (state.busy) return;
-    final emailOk = LoginViewState._isValidEmail(state.email);
-    final passOk = state.password.length >= 6;
-    state = state.copyWith(
-      emailError: (state.email.isEmpty || emailOk) ? null : 'Введите корректный email',
-      passwordError: (state.password.isEmpty || passOk) ? null : 'Пароль минимум 6 символов',
-      topInfo: state.topInfo,
-    );
-  }
-
-  Future<_AuthRedirect?> autoLoginCheck() async {
-    setUiState(LoginUiState.autoLoginCheck);
-
-    final p = await SharedPreferences.getInstance();
-    final justSignedOut = p.getBool(StorageKeys.justSignedOut) ?? false;
-    if (justSignedOut) {
-      await p.remove(StorageKeys.justSignedOut);
-      setUiState(LoginUiState.idle);
-      return null;
-    }
-
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final session = await _store.readSession();
-
-    if (session != null && session.isValidNow(now)) {
-      await Future<void>.delayed(const Duration(milliseconds: 280));
-      final hasChar = await _store.hasCharacter();
-      setUiState(LoginUiState.idle);
-      return hasChar ? _AuthRedirect.home : _AuthRedirect.createCharacter;
-    }
-
-    if (session != null && !session.isValidNow(now)) {
-      await _store.clearSession();
-      state = state.copyWith(
-        uiState: LoginUiState.idle,
-        topInfo: 'Сессия истекла. Войдите снова.',
-      );
-      return null;
-    }
-
-    setUiState(LoginUiState.idle);
-    return null;
-  }
-
-  Future<_AuthRedirect?> loginEmail() async {
-    if (!state.canSubmitEmail) return null;
-    state = state.copyWith(
-      uiState: LoginUiState.loadingLogin,
-      topInfo: null,
-      emailError: null,
-      passwordError: null,
-    );
-
-    try {
-      final session = await _api.loginEmail(state.email, state.password);
-      await _store.writeSession(session);
-      final hasChar = await _store.hasCharacter();
-      return hasChar ? _AuthRedirect.home : _AuthRedirect.createCharacter;
-    } catch (e, st) {
-      debugPrint('Login failed: $e');
-      debugPrintStack(stackTrace: st);
-      state = state.copyWith(
-        uiState: LoginUiState.idle,
-        topInfo: 'Неверный email или пароль',
-      );
-      return null;
-    }
-  }
-
-  Future<_AuthRedirect?> loginGuest() async {
-    if (state.busy) return null;
-    state = state.copyWith(uiState: LoginUiState.loadingGuest, topInfo: null);
-    try {
-      final session = await _api.loginGuest();
-      await _store.writeSession(session);
-      final hasChar = await _store.hasCharacter();
-      return hasChar ? _AuthRedirect.home : _AuthRedirect.createCharacter;
-    } catch (e, st) {
-      debugPrint('Guest login failed: $e');
-      debugPrintStack(stackTrace: st);
-      state = state.copyWith(
-        uiState: LoginUiState.idle,
-        topInfo: 'Ошибка гостевого входа',
-      );
-      return null;
-    }
-  }
-
-  Future<_AuthRedirect?> loginOAuth(String provider) async {
-    if (state.busy) return null;
-    state = state.copyWith(uiState: LoginUiState.loadingOAuth, topInfo: null);
-    try {
-      final session = await _api.loginOAuth(provider);
-      await _store.writeSession(session);
-      final hasChar = await _store.hasCharacter();
-      return hasChar ? _AuthRedirect.home : _AuthRedirect.createCharacter;
-    } catch (e, st) {
-      debugPrint('OAuth login failed ($provider): $e');
-      debugPrintStack(stackTrace: st);
-      state = state.copyWith(
-        uiState: LoginUiState.idle,
-        topInfo: 'Ошибка входа через ${provider == 'google' ? 'Google' : 'Apple'}',
-      );
-      return null;
-    }
-  }
-}
-
-final loginControllerProvider = StateNotifierProvider<LoginController, LoginViewState>((ref) {
-  final db = reg.LocalAuthDb();
-  final api = LocalOnlyAuthApi(db);
-  return LoginController(store: LocalAuthStore(), api: api);
-});
-
 /// =======================
 /// LOGIN SCREEN
 /// =======================
-class LoginScreen extends ConsumerStatefulWidget {
+class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
   @override
-  ConsumerState<LoginScreen> createState() => _LoginScreenState();
+  State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends ConsumerState<LoginScreen> {
+class _LoginScreenState extends State<LoginScreen> {
+  final _store = LocalAuthStore();
+  final _api = LocalOnlyAuthApi();
+
+  LoginUiState _state = LoginUiState.init;
+
   // NEW
   bool _bootstrapped = false;
   bool _skipAutoLogin = false;
 
   final _email = TextEditingController();
   final _password = TextEditingController();
+  bool _obscure = true;
+
+  String? _emailError;
+  String? _passwordError;
+  String? _topInfo; // “Сессия истекла. Войдите снова.”
+
+  bool get _busy =>
+      _state == LoginUiState.autoLoginCheck ||
+      _state == LoginUiState.loadingLogin ||
+      _state == LoginUiState.loadingGuest ||
+      _state == LoginUiState.loadingOAuth;
 
   @override
   void initState() {
     super.initState();
-    _email.addListener(() => ref.read(loginControllerProvider.notifier).setEmail(_email.text));
-    _password.addListener(() => ref.read(loginControllerProvider.notifier).setPassword(_password.text));
+    // было: _state = LoginUiState.autoLoginCheck; WidgetsBinding..._autoLoginCheck()
+    _state = LoginUiState.autoLoginCheck;
+
+    _email.addListener(_revalidate);
+    _password.addListener(_revalidate);
   }
 
   @override
@@ -524,13 +329,61 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
       // если попросили skip — остаёмся на логине
       if (_skipAutoLogin) {
-        ref.read(loginControllerProvider.notifier).setUiState(LoginUiState.idle);
+        setState(() => _state = LoginUiState.idle);
         return;
       }
-      final redirect = await ref.read(loginControllerProvider.notifier).autoLoginCheck();
-      if (!mounted || redirect == null) return;
-      _redirectAfterAuth(redirect == _AuthRedirect.home);
+
+      // если выставлен флаг "justSignedOut" — сбросить и не делать auto-login
+      final p = await SharedPreferences.getInstance();
+      final justSignedOut = p.getBool(LocalKeys.justSignedOut) ?? false;
+      if (justSignedOut) {
+        await p.remove(LocalKeys.justSignedOut);
+        if (!mounted) return;
+        setState(() => _state = LoginUiState.idle);
+        return;
+      }
+
+      await _autoLoginCheck();
     });
+  }
+
+  Future<void> _autoLoginCheck() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    // NEW safety: если флаг всё ещё стоит — не автологиниться
+    final p = await SharedPreferences.getInstance();
+    final justSignedOut = p.getBool(LocalKeys.justSignedOut) ?? false;
+    if (justSignedOut) {
+      await p.remove(LocalKeys.justSignedOut);
+      if (!mounted) return;
+      setState(() => _state = LoginUiState.idle);
+      return;
+    }
+
+    final session = await _store.readSession();
+
+    if (!mounted) return;
+
+    if (session != null && session.isValidNow(now)) {
+      // UX-правило: 200–400мс перед редиректом
+      await Future<void>.delayed(const Duration(milliseconds: 280));
+      if (!mounted) return;
+
+      final hasChar = await _store.hasCharacter();
+      if (!mounted) return;
+
+      _redirectAfterAuth(hasChar);
+      return;
+    }
+
+    // токен невалиден → удалить токен → остаться на Login
+    if (session != null && !session.isValidNow(now)) {
+      await _store.clearSession();
+      if (!mounted) return;
+      _topInfo = 'Сессия истекла. Войдите снова.';
+    }
+
+    setState(() => _state = LoginUiState.idle);
   }
 
   void _redirectAfterAuth(bool hasCharacter) {
@@ -540,36 +393,129 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     Navigator.of(context).pushNamedAndRemoveUntil(target, (r) => false);
   }
 
+  void _revalidate() {
+    if (!mounted) return;
+
+    // пока автологин/лоадинг — не дергаем ошибки
+    if (_busy) return;
+
+    final email = _email.text.trim();
+    final pass = _password.text;
+
+    final emailOk = _isValidEmail(email);
+    final passOk = pass.length >= 6;
+
+    setState(() {
+      _emailError = (email.isEmpty || emailOk) ? null : 'Введите корректный email';
+      _passwordError = (pass.isEmpty || passOk) ? null : 'Пароль минимум 6 символов';
+    });
+  }
+
+  bool get _canSubmitEmail {
+    final email = _email.text.trim();
+    final pass = _password.text;
+    return _isValidEmail(email) && pass.length >= 6 && !_busy;
+  }
+
+  bool _isValidEmail(String s) {
+    // базовая проверка формата (LoginScreen.md)
+    final re = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+    return re.hasMatch(s);
+  }
+
   Future<void> _onLoginEmail() async {
-    final redirect = await ref.read(loginControllerProvider.notifier).loginEmail();
-    if (!mounted || redirect == null) return;
-    _redirectAfterAuth(redirect == _AuthRedirect.home);
+    if (!_canSubmitEmail) return;
+
+    setState(() {
+      _state = LoginUiState.loadingLogin;
+      _topInfo = null;
+      _emailError = null;
+      _passwordError = null;
+    });
+
+    try {
+      final session = await _api.loginEmail(_email.text.trim(), _password.text);
+      await _store.writeSession(session);
+
+      if (!mounted) return;
+
+      final hasChar = await _store.hasCharacter();
+      if (!mounted) return;
+
+      _redirectAfterAuth(hasChar);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _state = LoginUiState.idle;
+        _topInfo = 'Неверный email или пароль';
+      });
+    }
   }
 
   Future<void> _onLoginGuest() async {
-    final redirect = await ref.read(loginControllerProvider.notifier).loginGuest();
-    if (!mounted || redirect == null) return;
-    _redirectAfterAuth(redirect == _AuthRedirect.home);
+    if (_busy) return;
+
+    setState(() {
+      _state = LoginUiState.loadingGuest;
+      _topInfo = null;
+    });
+
+    try {
+      final session = await _api.loginGuest();
+      await _store.writeSession(session);
+
+      if (!mounted) return;
+
+      final hasChar = await _store.hasCharacter();
+      if (!mounted) return;
+
+      // гость обязан создать персонажа, но если уже есть — Home
+      _redirectAfterAuth(hasChar);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _state = LoginUiState.idle;
+        _topInfo = 'Ошибка гостевого входа';
+      });
+    }
   }
 
   Future<void> _onOAuth(String provider) async {
-    final redirect = await ref.read(loginControllerProvider.notifier).loginOAuth(provider);
-    if (!mounted || redirect == null) return;
-    _redirectAfterAuth(redirect == _AuthRedirect.home);
+    if (_busy) return;
+
+    setState(() {
+      _state = LoginUiState.loadingOAuth;
+      _topInfo = null;
+    });
+
+    try {
+      final session = await _api.loginOAuth(provider);
+      await _store.writeSession(session);
+
+      if (!mounted) return;
+
+      final hasChar = await _store.hasCharacter();
+      if (!mounted) return;
+
+      _redirectAfterAuth(hasChar);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _state = LoginUiState.idle;
+        _topInfo = 'Ошибка входа через ${provider == 'google' ? 'Google' : 'Apple'}';
+      });
+    }
   }
 
   void _goRegister() {
-    final vm = ref.read(loginControllerProvider);
-    if (vm.busy) return;
-    Navigator.of(context).pushNamed(AppRoutes.register, arguments: vm.email.trim());
+    if (_busy) return;
+    Navigator.of(context).pushNamed(AppRoutes.register, arguments: _email.text.trim());
   }
 
   @override
   Widget build(BuildContext context) {
     // UI-правила: кастомные иконки/PNG — здесь оставлены места под Image.asset
     final media = MediaQuery.of(context);
-    final vm = ref.watch(loginControllerProvider);
-    final ctrl = ref.read(loginControllerProvider.notifier);
 
     return Scaffold(
       backgroundColor: const Color(0xFF0E0F12),
@@ -594,57 +540,57 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    if (vm.topInfo != null) ...[
-                      _InfoText(vm.topInfo!),
+                    if (_topInfo != null) ...[
+                      _InfoText(_topInfo!),
                       const SizedBox(height: 10),
                     ],
                     _Field(
                       label: 'Email',
                       controller: _email,
-                      enabled: !vm.busy,
+                      enabled: !_busy,
                       keyboardType: TextInputType.emailAddress,
-                      errorText: vm.emailError,
+                      errorText: _emailError,
                     ),
                     const SizedBox(height: 10),
                     _Field(
                       label: 'Пароль',
                       controller: _password,
-                      enabled: !vm.busy,
-                      obscure: vm.obscure,
-                      errorText: vm.passwordError,
+                      enabled: !_busy,
+                      obscure: _obscure,
+                      errorText: _passwordError,
                       suffix: IconButton(
-                        onPressed: vm.busy ? null : ctrl.toggleObscure,
+                        onPressed: _busy ? null : () => setState(() => _obscure = !_obscure),
                         icon: Icon(
-                          vm.obscure ? Icons.visibility_off : Icons.visibility,
+                          _obscure ? Icons.visibility_off : Icons.visibility,
                           color: Colors.white70,
                         ),
                       ),
                     ),
                     const SizedBox(height: 14),
                     _PrimaryButton(
-                      text: vm.uiState == LoginUiState.loadingLogin ? 'Входим…' : 'Войти',
-                      onTap: vm.canSubmitEmail ? _onLoginEmail : null,
+                      text: _state == LoginUiState.loadingLogin ? 'Входим…' : 'Войти',
+                      onTap: _canSubmitEmail ? _onLoginEmail : null,
                     ),
                     const SizedBox(height: 10),
                     _SecondaryButton(
-                      text: vm.uiState == LoginUiState.loadingGuest ? 'Подключаем…' : 'Войти как гость',
-                      onTap: vm.busy ? null : _onLoginGuest,
+                      text: _state == LoginUiState.loadingGuest ? 'Подключаем…' : 'Войти как гость',
+                      onTap: _busy ? null : _onLoginGuest,
                     ),
                     const SizedBox(height: 12),
                     _OAuthButton(
-                      text: vm.uiState == LoginUiState.loadingOAuth ? 'Загрузка…' : 'Продолжить с Google',
+                      text: _state == LoginUiState.loadingOAuth ? 'Загрузка…' : 'Продолжить с Google',
                       leftIcon: const Icon(Icons.g_mobiledata, color: Colors.white70, size: 22),
-                      onTap: vm.busy ? null : () => _onOAuth('google'),
+                      onTap: _busy ? null : () => _onOAuth('google'),
                     ),
                     const SizedBox(height: 10),
                     _OAuthButton(
-                      text: vm.uiState == LoginUiState.loadingOAuth ? 'Загрузка…' : 'Продолжить с Apple',
+                      text: _state == LoginUiState.loadingOAuth ? 'Загрузка…' : 'Продолжить с Apple',
                       leftIcon: const Icon(Icons.apple, color: Colors.white70, size: 18),
-                      onTap: vm.busy ? null : () => _onOAuth('apple'),
+                      onTap: _busy ? null : () => _onOAuth('apple'),
                     ),
                     const SizedBox(height: 14),
                     GestureDetector(
-                      onTap: vm.busy ? null : _goRegister,
+                      onTap: _busy ? null : _goRegister,
                       child: const Text(
                         'Создать аккаунт',
                         style: TextStyle(
@@ -656,7 +602,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    if (vm.uiState == LoginUiState.autoLoginCheck) ...[
+                    if (_state == LoginUiState.autoLoginCheck) ...[
                       const SizedBox(height: 14),
                       const _InlineLoader(),
                     ],
@@ -928,116 +874,138 @@ class _InlineLoader extends StatelessWidget {
 class QuizApp extends StatelessWidget {
   const QuizApp({super.key});
 
-  @override
-  Widget build(BuildContext context) {
-    return ProviderScope(
-      child: _AppContainerCapture(
-        child: MaterialApp(
-        debugShowCheckedModeBanner: false,
-        initialRoute: AppRoutes.login,
-        navigatorObservers: [home.routeObserver],
-        routes: {
-          AppRoutes.login: (_) => const LoginScreen(),
-          AppRoutes.settings: (_) => const SettingsScreen(),
-          RoleSkillTreeScreen.routeName: (_) => const RoleSkillTreeScreen(),
-          CityScreen.routeName: (_) => const CityScreen(),
-          QuizScreen.routeName: (_) => const QuizScreen(),
-          ShopScreen.routeName: (_) => const ShopScreen(),
-          AchievementsScreen.routeName: (_) => const AchievementsScreen(),
+  static final Future<void> _assetValidationFuture = runAssetValidationOrThrow(
+    manifestPath: 'assets/content/catalog/levels_manifest.json',
+    skillTreePath: 'assets/skill_tree/role_skill_tree.json',
+  );
 
-          // FIX: вернуть /levels, иначе CityScreen не откроет уровни -> Quiz тоже не откроется
-          LevelScreen.routeName: (_) => const LevelScreen(),
+  Widget _buildApp() {
+    return MaterialApp(
+      initialRoute: AppRoutes.login,
+      routes: {
+        '/': (_) => const LoginScreen(), // FIX: нужен для initialRoute '/login' (промежуточный '/')
+        AppRoutes.login: (_) => const LoginScreen(),
+        AppRoutes.settings: (_) => const SettingsScreen(),
+        RoleSkillTreeScreen.routeName: (_) => const RoleSkillTreeScreen(),
+        CityScreen.routeName: (_) => const CityScreen(),
+        QuizScreen.routeName: (_) => const QuizScreen(),
+        ShopScreen.routeName: (_) => const ShopScreen(),
 
-          AppRoutes.createCharacter: (_) => const cc.CreateCharacterScreen(),
-        },
-        // FIX #4/#5: Use AnimationRoutes for consistent transitions
-        onGenerateRoute: (settings) {
-          switch (settings.name) {
-            case AppRoutes.login:
-              return AnimationRoutes.fade(page: const LoginScreen(), settings: settings);
+        // FIX: вернуть /levels, иначе CityScreen не откроет уровни -> Quiz тоже не откроется
+        LevelScreen.routeName: (_) => const LevelScreen(),
 
-            case AppRoutes.register:
-              final initialEmail = settings.arguments is String ? settings.arguments as String : null;
-              return AnimationRoutes.fade(page: reg.RegistrationScreen(initialEmail: initialEmail), settings: settings);
+        AppRoutes.createCharacter: (_) => const cc.CreateCharacterScreen(),
+      },
+      onGenerateRoute: (settings) {
+        switch (settings.name) {
+          case '/': // FIX: на всякий случай, если попадёт сюда не через routes-map
+            return MaterialPageRoute(builder: (_) => const LoginScreen());
 
-            case AppRoutes.createCharacter:
-              return AnimationRoutes.fade(page: const cc.CreateCharacterScreen(), settings: settings);
+          case AppRoutes.login:
+            return MaterialPageRoute(builder: (_) => const LoginScreen());
 
-            case AppRoutes.home:
-              return AnimationRoutes.fade(
-                page: home.HomeScreen(deps: HomeDepsImpl()),
-                settings: settings,
-              );
+          case AppRoutes.register:
+            final initialEmail = settings.arguments as String?;
+            return MaterialPageRoute(builder: (_) => reg.RegistrationScreen(initialEmail: initialEmail));
 
-            case AppRoutes.settings:
-              return AnimationRoutes.fadeSlide(page: const SettingsScreen(), settings: settings);
+          case AppRoutes.createCharacter:
+            return MaterialPageRoute(builder: (_) => const cc.CreateCharacterScreen());
 
-            case AppRoutes.shop:
-              return AnimationRoutes.fadeSlide(page: const ShopScreen(), settings: settings);
+          case AppRoutes.home:
+            return MaterialPageRoute(
+              builder: (_) => home.HomeScreen(
+                deps: HomeDepsImpl(),
+              ),
+            );
 
-            case AppRoutes.achievements:
-              return AnimationRoutes.fadeSlide(page: const AchievementsScreen(), settings: settings);
+          // (можно оставить как есть или удалить этот case — routes уже покрывает /settings)
+          case AppRoutes.settings:
+            return MaterialPageRoute(builder: (_) => const SettingsScreen());
 
-            case AppRoutes.profile:
-              return AnimationRoutes.fadeSlide(
-                page: prof.ProfileScreen(deps: ProfileDepsImpl()),
-                settings: settings,
-              );
+          case AppRoutes.shop:
+            // FIX: реальный магазин + аргументы (String/Map поддерживаются внутри ShopScreenArgs.parse)
+            return MaterialPageRoute(builder: (_) => const ShopScreen());
 
-            case AppRoutes.roleSkillTree:
-              return AnimationRoutes.fadeSlide(page: const RoleSkillTreeScreen(), settings: settings);
+          case AppRoutes.achievements:
+            return MaterialPageRoute(builder: (_) => const _StubScreen(title: 'Achievements'));
 
-            case AppRoutes.countryStats:
-              final countryId = settings.arguments is String ? settings.arguments as String : null;
-              return AnimationRoutes.fadeSlide(
-                page: _StubScreen(title: 'Country Stats', subtitle: countryId),
-                settings: settings,
-              );
+          case AppRoutes.profile:
+            return MaterialPageRoute(
+              builder: (_) => prof.ProfileScreen(
+                deps: ProfileDepsImpl(),
+              ),
+            );
 
-            case AppRoutes.collections:
-              return AnimationRoutes.fadeSlide(page: const _StubScreen(title: 'Collections'), settings: settings);
+          // ОСТАВЛЯЕМ ОДИН case, т.к. routeName == AppRoutes.roleSkillTree
+          case AppRoutes.roleSkillTree:
+            return MaterialPageRoute(builder: (_) => const RoleSkillTreeScreen());
 
-            case AppRoutes.city:
-              final args = settings.arguments is home.CityScreenArgs ? settings.arguments as home.CityScreenArgs : null;
-              return AnimationRoutes.cardToTopArea(
-                page: _StubScreen(
-                  title: 'City',
-                  subtitle: args == null
-                      ? null
-                      : 'countryId=${args.countryId}\ncountryName=${args.countryName}',
-                ),
-                settings: settings,
-              );
+          case AppRoutes.countryStats:
+            final countryId = settings.arguments as String?;
+            return MaterialPageRoute(
+              builder: (_) => _StubScreen(title: 'Country Stats', subtitle: countryId),
+            );
 
-            // SAFETY: если где-то навигация не через routes-map
-            case LevelScreen.routeName:
-              return AnimationRoutes.cardToTopArea(page: const LevelScreen(), settings: settings);
+          case AppRoutes.collections:
+            return MaterialPageRoute(builder: (_) => const _StubScreen(title: 'Collections'));
 
-            case QuizScreen.routeName:
-              return AnimationRoutes.levelToQuiz(page: const QuizScreen(), settings: settings);
+          case AppRoutes.city:
+            final args = settings.arguments as home.CityScreenArgs?;
+            return MaterialPageRoute(
+              builder: (_) => _StubScreen(
+                title: 'City',
+                subtitle: args == null
+                    ? null
+                    : 'countryId=${args.countryId}\ncountryName=${args.countryName}',
+              ),
+            );
 
-            default:
-              return AnimationRoutes.fadeSlide(
-                page: _StubScreen(title: 'Not Found', subtitle: settings.name),
-                settings: settings,
-              );
-          }
-        },
+          // SAFETY: если где-то навигация не через routes-map
+          case LevelScreen.routeName:
+            return MaterialPageRoute(builder: (_) => const LevelScreen());
+
+          case QuizScreen.routeName:
+            return MaterialPageRoute(builder: (_) => const QuizScreen());
+
+          default:
+            return MaterialPageRoute(
+              builder: (_) => _StubScreen(
+                title: 'Not Found',
+                subtitle: settings.name,
+              ),
+            );
+        }
+      },
+      onUnknownRoute: (settings) => MaterialPageRoute(
+        builder: (_) => _StubScreen(
+          title: 'Unknown route',
+          subtitle: settings.name,
+        ),
       ),
-      ), // _AppContainerCapture
     );
   }
-}
-
-/// Captures ProviderContainer so ProfileDepsImpl can read AppState.
-class _AppContainerCapture extends ConsumerWidget {
-  final Widget child;
-  const _AppContainerCapture({required this.child});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    _globalContainer = ProviderScope.containerOf(context);
-    return child;
+  Widget build(BuildContext context) {
+    if (!kDebugMode) return _buildApp();
+
+    return FutureBuilder<void>(
+      future: _assetValidationFuture,
+      builder: (context, snap) {
+        if (snap.hasError) {
+          throw snap.error!; // ignore: only_throw_errors
+        }
+        if (snap.connectionState != ConnectionState.done) {
+          return const MaterialApp(
+            home: Scaffold(
+              backgroundColor: Color(0xFF0E0F12),
+              body: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+            ),
+          );
+        }
+        return _buildApp();
+      },
+    );
   }
 }
 
@@ -1057,26 +1025,18 @@ class HomeDepsImpl implements home.HomeScreenDeps {
 
   @override
   void openCityScreen(BuildContext c, home.CityScreenArgs args) {
-    Navigator.of(c).push(
-      AnimationRoutes.cardToTopArea(
-        page: const CityScreen(),
-        settings: RouteSettings(name: CityScreen.routeName, arguments: args),
-      ),
-    );
+    Navigator.of(c).pushNamed(CityScreen.routeName, arguments: args);
   }
 }
 
-// FIX #14: Removed dead appStateProvider function.
-// The real provider is the Riverpod appStateProvider from core/app_state.dart.
-
-/// Global container reference — set by the ProviderScope in QuizApp.build.
-ProviderContainer? _globalContainer;
+// ===== INTEGRATION POINT: appStateProvider (обязательно под проект) =====
+// Подмените на вашу реальную систему состояния приложения (idle/quiz_active/results).
+// Это должно отражать реальный runtime state, чтобы запреты во время Quiz были гарантированы.
+prof.AppState Function() appStateProvider = () => prof.AppState.idle;
 
 class ProfileDepsImpl implements prof.ProfileScreenDeps {
   @override
-  AppState get appState {
-    return _globalContainer?.read(appStateProvider) ?? AppState.idle;
-  }
+  prof.AppState get appState => appStateProvider();
 
   @override
   void back(BuildContext context) => Navigator.of(context).pop();
@@ -1195,11 +1155,12 @@ abstract class AuthFacade {
 }
 
 class _LocalOnlyAuthFacade implements AuthFacade {
-  final SecureSessionStore _sessionStore = const SecureSessionStore();
+  Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
 
   @override
   Future<AuthKind> getAuthKind() async {
-    final raw = await _sessionStore.readSessionJson();
+    final p = await _prefs;
+    final raw = p.getString(LocalKeys.sessionJson);
     if (raw == null || raw.isEmpty) return AuthKind.none;
 
     try {
@@ -1219,7 +1180,8 @@ class _LocalOnlyAuthFacade implements AuthFacade {
 
   @override
   Future<void> signOut() async {
-    await _sessionStore.deleteSession();
+    final p = await _prefs;
+    await p.remove(LocalKeys.sessionJson);
     // NOTE: snapshot/character не трогаем — это решите в вашей политике.
   }
 

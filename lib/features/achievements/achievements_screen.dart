@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quiz_3_0_app/core/achievements.dart';
 import 'package:quiz_3_0_app/core/app_state.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
+import 'package:quiz_3_0_app/core/widgets/kumo_app_bar.dart';
 
 class AchievementsScreen extends ConsumerStatefulWidget {
   const AchievementsScreen({super.key});
@@ -83,25 +84,7 @@ class _AchievementsScreenState extends ConsumerState<AchievementsScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6FA),
-      appBar: AppBar(
-        elevation: 0,
-        backgroundColor: Colors.transparent,
-        leading: IconButton(
-          onPressed: () => Navigator.of(context).maybePop(),
-          icon: Image.asset(
-            'assets/ui/buttons/back.png',
-            width: 32,
-            height: 32,
-            errorBuilder: (_, __, ___) => const Icon(Icons.arrow_back),
-          ),
-        ),
-        title: const Text('Достижения', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900)),
-        centerTitle: true,
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(height: 1, color: const Color(0x11000000)),
-        ),
-      ),
+      appBar: const KumoAppBar(title: 'Достижения', lightTheme: true),
       body: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         itemCount: AchievementsCatalog.items.length,

@@ -7,7 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quiz_3_0_app/core/app_state.dart';
 import 'package:quiz_3_0_app/core/audio/audio_manager.dart';
 import 'package:quiz_3_0_app/core/iap/iap_manager.dart';
-import 'package:quiz_3_0_app/core/widgets/app_back_button.dart';
+import 'package:quiz_3_0_app/core/widgets/kumo_app_bar.dart';
 
 /// -----------------------------
 /// Settings contract (Data contracts.md)
@@ -404,12 +404,7 @@ class SettingsScreen extends ConsumerWidget {
     final auth = ref.watch(authFacadeProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Settings'),
-        leading: AppBackButton(
-          onTap: () => Navigator.of(context).maybePop(),
-        ),
-      ),
+      appBar: const KumoAppBar(title: 'Настройки'),
       body: settingsAsync.when(
         data: (s) => ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),

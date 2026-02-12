@@ -3,11 +3,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:quiz_3_0_app/core/widgets/kumo_app_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:quiz_3_0_app/core/app_state.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
-import 'package:quiz_3_0_app/core/widgets/app_back_button.dart';
+
 
 /// ------------------------------------------------------------
 /// Character gate (Role skill tree screen.md): нельзя без персонажа
@@ -580,10 +581,7 @@ class RoleSkillTreeScreen extends ConsumerWidget {
     // Запрет: нельзя без персонажа
     if (!character.hasCharacter) {
       return Scaffold(
-        appBar: AppBar(
-          title: const Text('Навыки роли'),
-          leading: AppBackButton(onTap: () => Navigator.of(context).maybePop()),
-        ),
+        appBar: const KumoAppBar(title: 'Навыки роли', lightTheme: true),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -659,7 +657,9 @@ class _RoleSkillTreeLoaded extends ConsumerWidget {
             if (playerLevel < _kSkillTreeGateLevel) {
               return Scaffold(
                 backgroundColor: const Color(0xFFF6F7FB),
+                appBar: const KumoAppBar(title: 'Таланты', lightTheme: true),
                 body: SafeArea(
+                  top: false,
                   child: Center(
                     child: Padding(
                       padding: const EdgeInsets.all(16),
@@ -698,14 +698,19 @@ class _RoleSkillTreeLoaded extends ConsumerWidget {
 
             return Scaffold(
               backgroundColor: const Color(0xFFF3F4F8),
+              appBar: KumoAppBar(
+                title: 'Таланты',
+                lightTheme: true,
+                trailing: IconButton(
+                  tooltip: 'Информация',
+                  onPressed: () => _showRoleInfo(context, roleDef),
+                  icon: const Icon(Icons.info_outline, color: Colors.black54),
+                ),
+              ),
               body: SafeArea(
+                top: false,
                 child: Column(
                   children: [
-                    _topHeader(
-                      context: context,
-                      roleDef: roleDef,
-                      onInfo: () => _showRoleInfo(context, roleDef),
-                    ),
                     const SizedBox(height: 8),
                     _roleSelector(ref, rp, viewingRoleId),
                     const SizedBox(height: 8),
@@ -773,73 +778,7 @@ class _RoleSkillTreeLoaded extends ConsumerWidget {
     );
   }
 
-  Widget _topHeader({
-    required BuildContext context,
-    required RoleDef roleDef,
-    required VoidCallback onInfo,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-        decoration: BoxDecoration(
-          color: const Color(0xFF6B89B7),
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: const Color(0xFFEFF3FA),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Image.asset(
-                  _roleIconAsset(roleDef.roleId),
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const Icon(Icons.person_outline),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Инфо', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                  SizedBox(height: 2),
-                  Text('Таланты', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16)),
-                ],
-              ),
-            ),
-            IconButton(
-              tooltip: 'Информация',
-              onPressed: onInfo,
-              icon: const Icon(Icons.info_outline, color: Colors.white),
-            ),
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: const Color(0xFFD65B5B),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: IconButton(
-                padding: EdgeInsets.zero,
-                onPressed: () => Navigator.of(context).maybePop(),
-                icon: const Icon(Icons.close, size: 18, color: Colors.white),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _roleIconAsset(String roleId) => 'assets/roles/$roleId.png';
+  // _topHeader removed — replaced by KumoAppBar in Scaffold.appBar
 
   Widget _skillPointsPill({required int points}) {
     return Container(

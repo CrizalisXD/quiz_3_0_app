@@ -382,12 +382,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                 snap: false,
                 elevation: 0,
                 backgroundColor: Colors.transparent, // FIX: иначе верх перекрывается цветом
-                toolbarHeight: 150,
+                toolbarHeight: 160,
                 automaticallyImplyLeading: false,
                 flexibleSpace: SafeArea(
                   bottom: false,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
                     child: _TopBar(
                       avatarAsset: avatarAsset,
                       name: name,

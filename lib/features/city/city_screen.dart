@@ -325,7 +325,7 @@ class _CityScreenBody extends StatelessWidget {
           .replaceAll('france_', '')
           .replaceAll('brazil_', '')
           .replaceAll('norway_', '')
-          .replaceAll(RegExp(r'[_\\d]+'), ' ')
+          .replaceAll(RegExp(r'[_\d]+'), ' ') // strip underscores and digits
           .trim();
       if (name.isNotEmpty) {
         return name[0].toUpperCase() + name.substring(1);

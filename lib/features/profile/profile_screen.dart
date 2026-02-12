@@ -7,7 +7,7 @@ import 'package:quiz_3_0_app/core/leveling.dart';
 import 'package:quiz_3_0_app/core/secure_session_store.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
 import 'package:quiz_3_0_app/core/utils/avatar_utils.dart';
-import 'package:quiz_3_0_app/core/widgets/app_back_button.dart';
+import 'package:quiz_3_0_app/core/widgets/kumo_app_bar.dart';
 
 /// =======================
 /// ROUTES (Общая схема маршрутов)
@@ -416,30 +416,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFF0E0F12),
+      appBar: KumoAppBar(
+        title: 'Профиль',
+        onBack: () => widget.deps.back(context),
+        trailing: IconButton(
+          onPressed: () => widget.deps.openEditProfile(context),
+          icon: const Icon(Icons.edit, color: Colors.white70),
+          tooltip: 'Редактировать',
+        ),
+      ),
       body: SafeArea(
+        top: false,
         child: CustomScrollView(
           physics: const ClampingScrollPhysics(),
           slivers: [
-            SliverAppBar(
-              pinned: true,
-              elevation: 0,
-              backgroundColor: const Color(0xFF0E0F12),
-              leading: AppBackButton(
-                onTap: () => widget.deps.back(context),
-              ),
-              title: const Text(
-                'Профиль',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900),
-              ),
-              actions: [
-                IconButton(
-                  onPressed: () => widget.deps.openEditProfile(context),
-                  icon: const Icon(Icons.edit, color: Colors.white70),
-                  tooltip: 'Редактировать',
-                ),
-                const SizedBox(width: 6),
-              ],
-            ),
 
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 22),
