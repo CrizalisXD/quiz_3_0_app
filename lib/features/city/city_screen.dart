@@ -255,16 +255,15 @@ class CityScreen extends ConsumerWidget {
       final countryId = m['countryId'] as String?;
       final countryName = m['countryName'] as String?;
       final countryArtAsset = m['countryArtAsset'] as String?;
-      final headerArtAsset = m['headerArtAsset'] as String?;
       final heroTag = m['heroTag'] as String?;
       final cityIdsRaw = m['cityIds'];
 
       if (countryId == null ||
           countryName == null ||
           countryArtAsset == null ||
-          headerArtAsset == null ||
           heroTag == null) return null;
 
+      final headerArtAsset = (m['headerArtAsset'] as String?) ?? countryArtAsset;
       final cityIds = cityIdsRaw is List ? cityIdsRaw.map((e) => e.toString()).toList() : const <String>[];
 
       return home.CityScreenArgs(

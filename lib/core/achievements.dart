@@ -221,3 +221,30 @@ class AchievementsLogic {
     snap['energy'] = energy;
   }
 }
+
+// Если этих определений ещё нет — добавить:
+class AchievementDefItem {
+  final String id;
+  final String name;
+  final String description;
+
+  const AchievementDefItem({
+    required this.id,
+    required this.name,
+    required this.description,
+  });
+}
+
+class AchievementDefs {
+  static const all = <AchievementDefItem>[
+    AchievementDefItem(id: 'first_correct', name: 'Первый верный', description: 'Ответь правильно на первый вопрос'),
+    AchievementDefItem(id: 'streak_5', name: 'Серия 5', description: '5 правильных ответов подряд'),
+    AchievementDefItem(id: 'streak_10', name: 'Серия 10', description: '10 правильных ответов подряд'),
+    AchievementDefItem(id: 'complete_1_level', name: 'Первый уровень', description: 'Пройди 1 уровень'),
+    AchievementDefItem(id: 'complete_10_levels', name: '10 уровней', description: 'Пройди 10 уровней'),
+    AchievementDefItem(id: 'complete_50_levels', name: '50 уровней', description: 'Пройди 50 уровней'),
+    AchievementDefItem(id: 'correct_100', name: '100 ответов', description: '100 правильных ответов'),
+    AchievementDefItem(id: 'correct_500', name: '500 ответов', description: '500 правильных ответов'),
+    AchievementDefItem(id: 'correct_1000', name: '1000 ответов', description: '1000 правильных ответов'),
+  ];
+}

@@ -8,6 +8,7 @@ import 'package:quiz_3_0_app/validation/asset_validation.dart'; // ADD
 
 import 'package:quiz_3_0_app/features/home/home_screen.dart' as home;
 import 'package:quiz_3_0_app/features/profile/profile_screen.dart' as prof;
+import 'package:quiz_3_0_app/core/app_state.dart' as appst; // ADD: for AppState
 import 'package:quiz_3_0_app/features/profile/create_character_screen.dart' as cc;
 import 'package:quiz_3_0_app/screens/registration_screen.dart' as reg;
 import 'package:quiz_3_0_app/features/settings/settings_screen.dart';
@@ -16,6 +17,7 @@ import 'package:quiz_3_0_app/features/city/city_screen.dart';
 import 'package:quiz_3_0_app/features/levels/level_screen.dart';
 import 'package:quiz_3_0_app/features/quiz/quiz_screen.dart';
 import 'package:quiz_3_0_app/features/shop/shop_screen.dart';
+import 'package:quiz_3_0_app/features/achievements/achievements_screen.dart'; // ADD
 
 /// =======================
 /// ROUTES (см. "Общая схема маршрутов")
@@ -875,111 +877,124 @@ class QuizApp extends StatelessWidget {
   const QuizApp({super.key});
 
   static final Future<void> _assetValidationFuture = runAssetValidationOrThrow(
-    manifestPath: 'assets/content/catalog/levels_manifest.json',
+    levelAssetPaths: const [
+      'assets/content/question_bank/japan.json',
+      // TODO: раскомментировать когда файлы будут созданы:
+      // 'assets/content/question_bank/egypt.json',
+      // 'assets/content/question_bank/france.json',
+      // 'assets/content/question_bank/brazil.json',
+      // 'assets/content/question_bank/norway.json',
+    ],
     skillTreePath: 'assets/skill_tree/role_skill_tree.json',
   );
 
   Widget _buildApp() {
-    return MaterialApp(
-      initialRoute: AppRoutes.login,
-      routes: {
-        '/': (_) => const LoginScreen(), // FIX: нужен для initialRoute '/login' (промежуточный '/')
-        AppRoutes.login: (_) => const LoginScreen(),
-        AppRoutes.settings: (_) => const SettingsScreen(),
-        RoleSkillTreeScreen.routeName: (_) => const RoleSkillTreeScreen(),
-        CityScreen.routeName: (_) => const CityScreen(),
-        QuizScreen.routeName: (_) => const QuizScreen(),
-        ShopScreen.routeName: (_) => const ShopScreen(),
+    return ProviderScope(
+      child: MaterialApp(
+        // FIX: use `home` instead of `initialRoute` to avoid
+        // _WidgetsAppState._onGenerateRoute null-check crash on '/'.
+        home: const LoginScreen(),
+        onGenerateRoute: (settings) {
+          final name = settings.name;
 
-        // FIX: вернуть /levels, иначе CityScreen не откроет уровни -> Quiz тоже не откроется
-        LevelScreen.routeName: (_) => const LevelScreen(),
+          switch (name) {
+            case AppRoutes.login:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => const LoginScreen(),
+              );
 
-        AppRoutes.createCharacter: (_) => const cc.CreateCharacterScreen(),
-      },
-      onGenerateRoute: (settings) {
-        switch (settings.name) {
-          case '/': // FIX: на всякий случай, если попадёт сюда не через routes-map
-            return MaterialPageRoute(builder: (_) => const LoginScreen());
+            case AppRoutes.register:
+              final initialEmail = settings.arguments as String?;
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => reg.RegistrationScreen(initialEmail: initialEmail),
+              );
 
-          case AppRoutes.login:
-            return MaterialPageRoute(builder: (_) => const LoginScreen());
+            case AppRoutes.createCharacter:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => const cc.CreateCharacterScreen(),
+              );
 
-          case AppRoutes.register:
-            final initialEmail = settings.arguments as String?;
-            return MaterialPageRoute(builder: (_) => reg.RegistrationScreen(initialEmail: initialEmail));
+            case AppRoutes.home:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => home.HomeScreen(deps: HomeDepsImpl()),
+              );
 
-          case AppRoutes.createCharacter:
-            return MaterialPageRoute(builder: (_) => const cc.CreateCharacterScreen());
+            case AppRoutes.settings:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => const SettingsScreen(),
+              );
 
-          case AppRoutes.home:
-            return MaterialPageRoute(
-              builder: (_) => home.HomeScreen(
-                deps: HomeDepsImpl(),
-              ),
-            );
+            case AppRoutes.shop:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => const ShopScreen(),
+              );
 
-          // (можно оставить как есть или удалить этот case — routes уже покрывает /settings)
-          case AppRoutes.settings:
-            return MaterialPageRoute(builder: (_) => const SettingsScreen());
+            case AppRoutes.achievements:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => const AchievementsScreen(), // FIX: was _StubScreen
+              );
 
-          case AppRoutes.shop:
-            // FIX: реальный магазин + аргументы (String/Map поддерживаются внутри ShopScreenArgs.parse)
-            return MaterialPageRoute(builder: (_) => const ShopScreen());
+            case AppRoutes.profile:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => prof.ProfileScreen(deps: ProfileDepsImpl()),
+              );
 
-          case AppRoutes.achievements:
-            return MaterialPageRoute(builder: (_) => const _StubScreen(title: 'Achievements'));
+            case AppRoutes.roleSkillTree:
+            case RoleSkillTreeScreen.routeName:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => const RoleSkillTreeScreen(),
+              );
 
-          case AppRoutes.profile:
-            return MaterialPageRoute(
-              builder: (_) => prof.ProfileScreen(
-                deps: ProfileDepsImpl(),
-              ),
-            );
+            case AppRoutes.countryStats:
+              final countryId = settings.arguments as String?;
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => _StubScreen(title: 'Country Stats', subtitle: countryId),
+              );
 
-          // ОСТАВЛЯЕМ ОДИН case, т.к. routeName == AppRoutes.roleSkillTree
-          case AppRoutes.roleSkillTree:
-            return MaterialPageRoute(builder: (_) => const RoleSkillTreeScreen());
+            case AppRoutes.collections:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => const _StubScreen(title: 'Collections'),
+              );
 
-          case AppRoutes.countryStats:
-            final countryId = settings.arguments as String?;
-            return MaterialPageRoute(
-              builder: (_) => _StubScreen(title: 'Country Stats', subtitle: countryId),
-            );
+            case CityScreen.routeName:
+            case AppRoutes.city:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => const CityScreen(),
+              );
 
-          case AppRoutes.collections:
-            return MaterialPageRoute(builder: (_) => const _StubScreen(title: 'Collections'));
+            case LevelScreen.routeName:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => const LevelScreen(),
+              );
 
-          case AppRoutes.city:
-            final args = settings.arguments as home.CityScreenArgs?;
-            return MaterialPageRoute(
-              builder: (_) => _StubScreen(
-                title: 'City',
-                subtitle: args == null
-                    ? null
-                    : 'countryId=${args.countryId}\ncountryName=${args.countryName}',
-              ),
-            );
+            case QuizScreen.routeName:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => const QuizScreen(),
+              );
 
-          // SAFETY: если где-то навигация не через routes-map
-          case LevelScreen.routeName:
-            return MaterialPageRoute(builder: (_) => const LevelScreen());
-
-          case QuizScreen.routeName:
-            return MaterialPageRoute(builder: (_) => const QuizScreen());
-
-          default:
-            return MaterialPageRoute(
-              builder: (_) => _StubScreen(
-                title: 'Not Found',
-                subtitle: settings.name,
-              ),
-            );
-        }
-      },
-      onUnknownRoute: (settings) => MaterialPageRoute(
-        builder: (_) => _StubScreen(
-          title: 'Unknown route',
-          subtitle: settings.name,
+            default:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => _StubScreen(title: 'Not Found', subtitle: name),
+              );
+          }
+        },
+        onUnknownRoute: (settings) => MaterialPageRoute(
+          builder: (_) => _StubScreen(title: 'Unknown route', subtitle: settings.name),
         ),
       ),
     );
@@ -996,10 +1011,12 @@ class QuizApp extends StatelessWidget {
           throw snap.error!; // ignore: only_throw_errors
         }
         if (snap.connectionState != ConnectionState.done) {
-          return const MaterialApp(
-            home: Scaffold(
-              backgroundColor: Color(0xFF0E0F12),
-              body: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          return const ProviderScope(
+            child: MaterialApp(
+              home: Scaffold(
+                backgroundColor: Color(0xFF0E0F12),
+                body: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+              ),
             ),
           );
         }
@@ -1032,11 +1049,11 @@ class HomeDepsImpl implements home.HomeScreenDeps {
 // ===== INTEGRATION POINT: appStateProvider (обязательно под проект) =====
 // Подмените на вашу реальную систему состояния приложения (idle/quiz_active/results).
 // Это должно отражать реальный runtime state, чтобы запреты во время Quiz были гарантированы.
-prof.AppState Function() appStateProvider = () => prof.AppState.idle;
+appst.AppState Function() appStateProvider = () => appst.AppState.idle;
 
 class ProfileDepsImpl implements prof.ProfileScreenDeps {
   @override
-  prof.AppState get appState => appStateProvider();
+  appst.AppState get appState => appStateProvider();
 
   @override
   void back(BuildContext context) => Navigator.of(context).pop();

@@ -925,9 +925,12 @@ class _RoleSkillTreeLoaded extends ConsumerWidget {
               Expanded(child: Center(child: nodeC)),
             ],
           ),
-          Positioned(
-            top: 6,
-            child: _hexLevelMarker(level: requiredLevel, reached: playerLevel >= requiredLevel),
+          // MOVED: маркер уровня в центр узла (раньше был сверху)
+          Positioned.fill(
+            child: Align(
+              alignment: Alignment.center,
+              child: _hexLevelMarker(level: requiredLevel, reached: playerLevel >= requiredLevel),
+            ),
           ),
         ],
       ),

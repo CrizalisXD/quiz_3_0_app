@@ -21,5 +21,6 @@ void main() {
   // FIX #11: Content validation at startup (non-blocking, debug-only warnings)
   ContentValidator.validate();
 
+  // FIX: Remove ProviderScope wrapper here — it's now inside QuizApp._buildApp()
   runApp(const QuizApp());
 }

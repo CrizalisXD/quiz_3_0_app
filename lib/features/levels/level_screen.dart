@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show ImageFilter, lerpDouble;
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,7 +8,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quiz_3_0_app/core/navigation/animation_routes.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
 import 'package:quiz_3_0_app/core/utils/energy_utils.dart';
-import 'package:quiz_3_0_app/core/widgets/kumo_app_bar.dart';
 import 'package:quiz_3_0_app/features/quiz/quiz_screen.dart';
 
 class LevelScreenArgs {
@@ -141,19 +140,15 @@ class _LevelScreenState extends State<LevelScreen> {
 
     // Strip trailing digits from city name: "Tokyo 1" → "Tokyo"
     final cleanCityName = a.cityName.replaceAll(RegExp(r'\s*\d+\s*$'), '').trim();
+    final headerArt = a.cityArtAsset ?? 'assets/bg/cities/cities_${a.countryId}.png';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6FA),
-      appBar: KumoAppBar(
-        title: cleanCityName,
-        lightTheme: true,
-        backButtonSize: 128,
-      ),
       body: Stack(
         children: [
           Positioned.fill(
             child: Image.asset(
-              a.cityArtAsset ?? 'assets/bg/cities/cities_${a.countryId}.png',
+              headerArt,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             ),
@@ -161,37 +156,58 @@ class _LevelScreenState extends State<LevelScreen> {
           Positioned.fill(
             child: Container(color: const Color(0xFFFFFFFF).withOpacity(0.55)),
           ),
-          ListView.separated(
+          CustomScrollView(
             physics: const ClampingScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
-            itemCount: 5,
-            separatorBuilder: (_, __) => const SizedBox(height: 12),
-            itemBuilder: (_, i) {
-              final levelIndex = i + 1;
-              final bestStars = _bestStars(levelIndex);
-              final unlocked = _isLevelUnlocked(levelIndex);
-              final levelArts = _levelArtCandidates(a, levelIndex);
-
-              return _StaggeredReveal(
-                index: i,
-                child: _LevelCard(
-                  levelIndex: levelIndex,
-                  bestStars: bestStars,
-                  unlocked: unlocked,
-                  artAssets: [
-                    ...levelArts,
-                    if (a.cityArtAsset != null) a.cityArtAsset!,
-                  ],
-                  onTap: () {
-                    if (!unlocked) {
-                      _snack('Пройди предыдущий уровень минимум на 1★');
-                      return;
+            slivers: [
+              SliverPersistentHeader(
+                pinned: false,
+                delegate: _LevelHeaderDelegate(
+                  minExtentPx: 60,
+                  maxExtentPx: 120,
+                  cityName: cleanCityName,
+                  artAsset: headerArt,
+                  onBack: () async {
+                    final didPop = await Navigator.of(context).maybePop();
+                    if (!didPop && context.mounted) {
+                      Navigator.of(context).pushNamedAndRemoveUntil('/home', (r) => false);
                     }
-                    _startLevel(levelIndex);
                   },
                 ),
-              );
-            },
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+                sliver: SliverList.separated(
+                  itemCount: 5,
+                  separatorBuilder: (_, __) => const SizedBox(height: 12),
+                  itemBuilder: (_, i) {
+                    final levelIndex = i + 1;
+                    final bestStars = _bestStars(levelIndex);
+                    final unlocked = _isLevelUnlocked(levelIndex);
+                    final levelArts = _levelArtCandidates(a, levelIndex);
+
+                    return _StaggeredReveal(
+                      index: i,
+                      child: _LevelCard(
+                        levelIndex: levelIndex,
+                        bestStars: bestStars,
+                        unlocked: unlocked,
+                        artAssets: [
+                          ...levelArts,
+                          if (a.cityArtAsset != null) a.cityArtAsset!,
+                        ],
+                        onTap: () {
+                          if (!unlocked) {
+                            _snack('Пройди предыдущий уровень минимум на 1★');
+                            return;
+                          }
+                          _startLevel(levelIndex);
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -541,6 +557,114 @@ class _LevelScreenState extends State<LevelScreen> {
       _energyPopupOpen = false;
     });
   }
+
+  @override
+  void dispose() {
+    _energyTimer?.cancel();
+    super.dispose();
+  }
+}
+
+/// ------------------------------------------------------------
+/// Level header delegate (art + overlay + back button + city name)
+/// ------------------------------------------------------------
+class _LevelHeaderDelegate extends SliverPersistentHeaderDelegate {
+  final double minExtentPx;
+  final double maxExtentPx;
+  final String cityName;
+  final String? artAsset;
+  final VoidCallback onBack;
+
+  _LevelHeaderDelegate({
+    required this.minExtentPx,
+    required this.maxExtentPx,
+    required this.cityName,
+    required this.artAsset,
+    required this.onBack,
+  });
+
+  @override
+  double get minExtent => minExtentPx;
+
+  @override
+  double get maxExtent => maxExtentPx;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    final t = (shrinkOffset / (maxExtentPx - minExtentPx)).clamp(0.0, 1.0);
+    final radius = lerpDouble(22, 14, t)!;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 24, 16, 10),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (artAsset != null)
+              Image.asset(
+                artAsset!,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Container(color: Colors.black12),
+              )
+            else
+              Container(color: Colors.black12),
+
+            Container(color: Colors.black.withOpacity(0.20)),
+
+            SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: onBack,
+                      child: SizedBox(
+                        width: 100,
+                        height: 100,
+                        child: Center(
+                          child: Image.asset(
+                            'assets/ui/buttons/back.png',
+                            width: 60,
+                            height: 60,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) =>
+                                const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 24),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 100), // spacer for symmetry
+                  ],
+                ),
+              ),
+            ),
+
+            Center(
+              child: Text(
+                cityName,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _LevelHeaderDelegate old) {
+    return old.cityName != cityName ||
+        old.artAsset != artAsset ||
+        old.minExtentPx != minExtentPx ||
+        old.maxExtentPx != maxExtentPx;
+  }
 }
 
 // _CityHeaderDelegate removed — replaced by KumoAppBar
@@ -638,7 +762,7 @@ class _LevelCard extends StatelessWidget {
           ),
         ),
       ),
-    );
+     );
   }
 }
 

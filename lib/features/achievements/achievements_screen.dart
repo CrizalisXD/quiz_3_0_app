@@ -1,25 +1,22 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:quiz_3_0_app/core/achievements.dart';
-import 'package:quiz_3_0_app/core/app_state.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
 import 'package:quiz_3_0_app/core/widgets/kumo_app_bar.dart';
+import 'package:quiz_3_0_app/core/achievements.dart';
 
-class AchievementsScreen extends ConsumerStatefulWidget {
+class AchievementsScreen extends StatefulWidget {
+  static const routeName = '/achievements';
   const AchievementsScreen({super.key});
 
-  static const routeName = '/achievements';
-
   @override
-  ConsumerState<AchievementsScreen> createState() => _AchievementsScreenState();
+  State<AchievementsScreen> createState() => _AchievementsScreenState();
 }
 
-class _AchievementsScreenState extends ConsumerState<AchievementsScreen> {
-  Map<String, dynamic>? _snap;
+class _AchievementsScreenState extends State<AchievementsScreen> {
+  Map<String, dynamic> _snap = {};
   bool _loading = true;
 
   @override
@@ -31,19 +28,16 @@ class _AchievementsScreenState extends ConsumerState<AchievementsScreen> {
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(StorageKeys.profileSnapshotJson);
-    if (raw == null || raw.trim().isEmpty) {
-      setState(() {
-        _snap = <String, dynamic>{};
-        _loading = false;
-      });
-      return;
-    }
-    final decoded = jsonDecode(raw);
     Map<String, dynamic> snap = {};
-    if (decoded is Map && decoded['profileSnapshot'] is Map) {
-      snap = Map<String, dynamic>.from(decoded['profileSnapshot'] as Map);
-    } else if (decoded is Map) {
-      snap = Map<String, dynamic>.from(decoded);
+    if (raw != null && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded['profileSnapshot'] is Map) {
+          snap = Map<String, dynamic>.from(decoded['profileSnapshot'] as Map);
+        } else if (decoded is Map) {
+          snap = Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {}
     }
     if (!mounted) return;
     setState(() {
@@ -52,221 +46,204 @@ class _AchievementsScreenState extends ConsumerState<AchievementsScreen> {
     });
   }
 
-  Future<void> _save(Map<String, dynamic> snap) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(StorageKeys.profileSnapshotJson, jsonEncode({'profileSnapshot': snap}));
-  }
-
-  Future<void> _claim(String id) async {
-    final snap = _snap;
-    if (snap == null) return;
-    final ok = AchievementsLogic.claim(snap: snap, achievementId: id);
-    if (!ok) return;
-    await _save(snap);
-    if (!mounted) return;
-    setState(() => _snap = snap);
+  int _totalStars() {
+    final progress = _snap['progress'];
+    if (progress is! Map) return 0;
+    final cities = progress['cities'];
+    if (cities is! Map) return 0;
+    int sum = 0;
+    for (final city in cities.values) {
+      if (city is! Map) continue;
+      final levels = city['levels'];
+      if (levels is! Map) continue;
+      for (final v in levels.values) {
+        if (v is Map) sum += (v['bestStars'] as num?)?.toInt() ?? 0;
+      }
+    }
+    return sum;
   }
 
   @override
   Widget build(BuildContext context) {
-    if (ref.watch(appStateProvider) == AppState.quizActive) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (Navigator.of(context).canPop()) Navigator.of(context).pop();
-      });
-      return const Scaffold(body: SizedBox.shrink());
+    if (_loading) {
+      return const Scaffold(
+        backgroundColor: Color(0xFFF4F6FA),
+        body: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
     }
 
-    if (_loading || _snap == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
+    final stats = (_snap['stats'] is Map) ? Map<String, dynamic>.from(_snap['stats'] as Map) : {};
+    final totalCorrect = (stats['totalCorrect'] as num?)?.toInt() ?? 0;
+    final levelsCompleted = (stats['levelsCompleted'] as num?)?.toInt() ?? 0;
+    final bestStreak = (stats['bestStreak'] as num?)?.toInt() ?? 0;
+    final stars = _totalStars();
 
-    final progress = AchievementsLogic.load(_snap!);
+    final items = <_AchView>[
+      _AchView(
+        title: 'Разогрев',
+        desc: 'Ответьте на 25 вопросов.',
+        progress: totalCorrect,
+        target: 25,
+        reward: '+250 gold',
+        icon: Icons.circle_outlined,
+        rewardColor: const Color(0xFF444444),
+      ),
+      _AchView(
+        title: 'Шаг за шагом',
+        desc: 'Пройдите 10 уровней.',
+        progress: levelsCompleted,
+        target: 10,
+        reward: '+300 gold',
+        icon: Icons.circle_outlined,
+        rewardColor: const Color(0xFF444444),
+      ),
+      _AchView(
+        title: 'Звёздный путь',
+        desc: 'Получите 30 звёзд.',
+        progress: stars,
+        target: 30,
+        reward: '+5 gems',
+        icon: Icons.diamond,
+        rewardColor: const Color(0xFFB9007C),
+      ),
+      _AchView(
+        title: 'Идеальный уровень',
+        desc: 'Пройти уровень на 10/10.',
+        progress: 0,
+        target: 1,
+        reward: '+200 gold',
+        icon: Icons.circle_outlined,
+        rewardColor: const Color(0xFF444444),
+      ),
+      _AchView(
+        title: 'Серия',
+        desc: 'Сделать серию из 5 правильных.',
+        progress: bestStreak,
+        target: 5,
+        reward: '+1 energy',
+        icon: Icons.bolt,
+        rewardColor: const Color(0xFF0DAE5B),
+      ),
+    ];
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6FA),
-      appBar: const KumoAppBar(title: 'Достижения', lightTheme: true),
-      body: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-        itemCount: AchievementsCatalog.items.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 12),
-        itemBuilder: (_, i) {
-          final def = AchievementsCatalog.items[i];
-          final p = progress[def.id]!;
-          final value = p.currentValue.clamp(0, def.targetValue);
-          final pct = def.targetValue == 0 ? 0.0 : (value / def.targetValue).clamp(0.0, 1.0);
-          final status = p.status;
-          return _AchievementBlock(
-            def: def,
-            currentValue: value,
-            progress: pct,
-            status: status,
-            onClaim: status == 'completed' ? () => _claim(def.id) : null,
-          );
-        },
+      appBar: AppBar(
+        backgroundColor: const Color(0xFFF4F6FA),
+        elevation: 0,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.undo, color: Colors.redAccent),
+        ),
+        centerTitle: true,
+        title: const Text('Достижения', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w800)),
+      ),
+      body: SafeArea(
+        top: false,
+        child: ListView.separated(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+          itemCount: items.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 12),
+          itemBuilder: (_, i) => _AchievementCard(view: items[i]),
+        ),
       ),
     );
   }
 }
 
-class _AchievementBlock extends StatelessWidget {
-  final AchievementDef def;
-  final int currentValue;
-  final double progress;
-  final String status;
-  final VoidCallback? onClaim;
+class _AchView {
+  final String title;
+  final String desc;
+  final int progress;
+  final int target;
+  final String reward;
+  final IconData icon;
+  final Color rewardColor;
 
-  const _AchievementBlock({
-    required this.def,
-    required this.currentValue,
+  _AchView({
+    required this.title,
+    required this.desc,
     required this.progress,
-    required this.status,
-    required this.onClaim,
+    required this.target,
+    required this.reward,
+    required this.icon,
+    required this.rewardColor,
   });
+}
+
+class _AchievementCard extends StatelessWidget {
+  final _AchView view;
+  const _AchievementCard({required this.view});
 
   @override
   Widget build(BuildContext context) {
-    final rewardText = _rewardText(def.reward);
+    final pct = (view.progress / view.target).clamp(0.0, 1.0);
+    final achieved = view.progress >= view.target;
+
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0x22000000)),
+        borderRadius: BorderRadius.circular(18),
         boxShadow: const [
-          BoxShadow(blurRadius: 10, offset: Offset(0, 6), color: Color(0x14000000)),
+          BoxShadow(blurRadius: 18, offset: Offset(0, 10), color: Color(0x1A000000)),
         ],
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _IconBadge(asset: def.iconAsset),
-          const SizedBox(width: 10),
+          Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              color: const Color(0xFFF3F4F8),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(view.icon, color: achieved ? Colors.orange : Colors.amber.shade700, size: 30),
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(def.title, style: const TextStyle(fontWeight: FontWeight.w900)),
+                Text(view.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
                 const SizedBox(height: 4),
-                Text(def.description, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.black54)),
+                Text(view.desc, style: const TextStyle(color: Color(0xFF6B7080), fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(6),
                   child: LinearProgressIndicator(
-                    value: progress,
+                    value: pct,
                     minHeight: 6,
-                    backgroundColor: const Color(0xFFE8ECF3),
-                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF8FC7FF)),
+                    backgroundColor: const Color(0xFFE4E7EF),
+                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF6AA9FF)),
                   ),
                 ),
                 const SizedBox(height: 6),
-                Text('$currentValue/${def.targetValue}', style: const TextStyle(color: Colors.black54)),
-                const SizedBox(height: 8),
-                _RewardChip(text: rewardText),
+                Text('${view.progress}/${view.target}',
+                    style: const TextStyle(color: Color(0xFF6B7080), fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF3F4F8),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFE0E3EA)),
+                  ),
+                  child: Text(
+                    view.reward,
+                    style: TextStyle(
+                      color: view.rewardColor,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          _StatusWidget(status: status, onClaim: onClaim),
         ],
       ),
-    );
-  }
-
-  String _rewardText(AchievementReward reward) {
-    if (reward.gold > 0) return '+${reward.gold} gold';
-    if (reward.gems > 0) return '+${reward.gems} gems';
-    if (reward.energy > 0) return '+${reward.energy} energy';
-    return '—';
-  }
-}
-
-class _IconBadge extends StatelessWidget {
-  final String asset;
-  const _IconBadge({required this.asset});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 56,
-      height: 56,
-      decoration: BoxDecoration(
-        color: const Color(0xFFF2F4F9),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0x22000000)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: Image.asset(
-          asset,
-          fit: BoxFit.contain,
-          errorBuilder: (_, __, ___) => const Icon(Icons.emoji_events, color: Colors.black45),
-        ),
-      ),
-    );
-  }
-}
-
-class _RewardChip extends StatelessWidget {
-  final String text;
-  const _RewardChip({required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF1F4FA),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0x22000000)),
-      ),
-      child: Text(text, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
-    );
-  }
-}
-
-class _StatusWidget extends StatelessWidget {
-  final String status;
-  final VoidCallback? onClaim;
-
-  const _StatusWidget({required this.status, required this.onClaim});
-
-  @override
-  Widget build(BuildContext context) {
-    if (status == 'claimed') {
-      return _StatusChip(
-        text: 'Получено',
-        color: const Color(0xFF6ECF8A),
-      );
-    }
-    if (status == 'completed') {
-      return InkWell(
-        onTap: onClaim,
-        borderRadius: BorderRadius.circular(12),
-        child: _StatusChip(
-          text: 'Забрать',
-          color: const Color(0xFF9B8CFF),
-        ),
-      );
-    }
-    return const SizedBox.shrink();
-  }
-}
-
-class _StatusChip extends StatelessWidget {
-  final String text;
-  final Color color;
-
-  const _StatusChip({required this.text, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
     );
   }
 }

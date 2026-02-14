@@ -7,6 +7,7 @@ import 'package:quiz_3_0_app/core/leveling.dart';
 import 'package:quiz_3_0_app/core/secure_session_store.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
 import 'package:quiz_3_0_app/core/utils/avatar_utils.dart';
+import 'package:quiz_3_0_app/core/utils/energy_utils.dart'; // ADD
 import 'package:quiz_3_0_app/core/widgets/kumo_app_bar.dart';
 
 /// =======================
@@ -378,13 +379,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final character = (snap['character'] is Map) ? Map<String, dynamic>.from(snap['character'] as Map) : <String, dynamic>{};
     final economy = (snap['economy'] is Map) ? Map<String, dynamic>.from(snap['economy'] as Map) : <String, dynamic>{};
-    final energy = (snap['energy'] is Map) ? Map<String, dynamic>.from(snap['energy'] as Map) : <String, dynamic>{};
+    final energyRaw = (snap['energy'] is Map) ? Map<String, dynamic>.from(snap['energy'] as Map) : <String, dynamic>{};
 
+    // NEW: identity fields
     final name = (character['name'] as String?) ?? 'Игрок';
     final avatarId = character['avatarId'] as String?;
     final roleId = (character['roleId'] as String?) ?? 'explorer';
 
-    final rank = (snap['rank'] as String?) ?? 'Bronze I';
+    // NEW: rank/level/xp
+    final rank = (snap['rank'] as String?) ?? 'Rookie';
     final playerLevel = (snap['playerLevel'] as num?)?.toInt() ?? 1;
     final totalXp = (snap['xp'] as num?)?.toInt() ?? 0;
     int? xpInLevel = (snap['xpInLevel'] as num?)?.toInt();
@@ -394,14 +397,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
       xpInLevel = prog.xpInLevel;
       xpToNext = prog.xpToNext;
     }
-    final int xpInLevelVal = xpInLevel;
-    final int xpToNextVal = xpToNext;
+    final xpInLevelVal = xpInLevel;
+    final xpToNextVal = xpToNext;
     final xpProgress = xpToNextVal > 0 ? (xpInLevelVal / xpToNextVal).clamp(0.0, 1.0) : 1.0;
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final energy = EnergyUtils.recompute(energyRaw, nowMs);
+    final energyCur = (energy['current'] as num?)?.toInt() ?? 0;
+    final energyMax = (energy['max'] as num?)?.toInt() ?? 10;
 
     final gold = (economy['gold'] as num?)?.toInt() ?? 0;
     final gems = (economy['gems'] as num?)?.toInt() ?? 0;
-    final energyCur = (energy['current'] as num?)?.toInt() ?? 0;
-    final energyMax = (energy['max'] as num?)?.toInt() ?? 10;
 
     final aggr = ProfileMath.compute(snap);
     final achievementsCount = ProfileMath.achievementsUnlockedCount(snap);
@@ -1003,6 +1009,83 @@ class _Footer extends StatelessWidget {
                 child: Text(l, style: const TextStyle(color: Colors.white38, fontWeight: FontWeight.w700, fontSize: 12)),
               ))
           .toList(),
+    );
+  }
+}
+
+class _MiniAvatar extends StatelessWidget {
+  final String assetPath;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _MiniAvatar({
+    required this.assetPath,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final border = selected ? const Color(0xFFB9A6FF) : const Color(0x22FFFFFF);
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 58,
+        height: 58,
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: border, width: selected ? 1.6 : 1),
+          color: const Color(0xFF0F1320),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: Image.asset(
+            assetPath,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const Center(
+              child: Icon(Icons.person, color: Colors.white70),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PrimaryButton extends StatelessWidget {
+  final String text;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _PrimaryButton({required this.text, required this.enabled, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: enabled ? onTap : null,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 180),
+        opacity: enabled ? 1 : 0.45,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            gradient: const LinearGradient(colors: [Color(0xFFB9A6FF), Color(0xFF7F5CFF)]),
+            boxShadow: const [
+              BoxShadow(blurRadius: 18, offset: Offset(0, 10), color: Color(0x33000000)),
+            ],
+          ),
+          child: Center(
+            child: Text(
+              text,
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
