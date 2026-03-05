@@ -1,0 +1,520 @@
+{
+  "version": "1.1.0",
+  "roleLevelCap": 60,
+  "unlockMilestones": {
+    "pathB_unlock_at": 20,
+    "pathC_unlock_at": 30,
+    "tier3_upgrades_at": 40,
+    "tier4_upgrades_at": 50
+  },
+  "roles": [
+    {
+      "roleId": "explorer",
+      "name": "Исследователь",
+      "fantasy": "Комфортный старт, стабильные бонусы и контроль ошибок.",
+      "paths": [
+        {
+          "pathId": "A",
+          "name": "Старт",
+          "skills": [
+            {
+              "skillId": "explorer_start_passive_1",
+              "type": "passive",
+              "name": "Уверенный шаг",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "mistake_penalty_reduction": 0.05 } },
+                { "tier": 2, "effect": { "mistake_penalty_reduction": 0.10 } },
+                { "tier": 3, "effect": { "mistake_penalty_reduction": 0.15 } },
+                { "tier": 4, "effect": { "mistake_penalty_reduction": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "explorer_start_passive_2",
+              "type": "passive",
+              "name": "Бонус первого шага",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "xp_bonus": 0.03 } },
+                { "tier": 2, "effect": { "xp_bonus": 0.06 } },
+                { "tier": 3, "effect": { "xp_bonus": 0.09 } },
+                { "tier": 4, "effect": { "xp_bonus": 0.12 } }
+              ]
+            },
+            {
+              "skillId": "explorer_start_active",
+              "type": "active",
+              "name": "Убрать неверный",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "eliminate_answers": 1 } },
+                { "tier": 2, "effect": { "eliminate_answers": 1, "cooldown_reduction": 0.1 } },
+                { "tier": 3, "effect": { "eliminate_answers": 2 } },
+                { "tier": 4, "effect": { "eliminate_answers": 2, "cooldown_reduction": 0.2 } }
+              ]
+            }
+          ]
+        },
+        {
+          "pathId": "B",
+          "name": "Открытие",
+          "skills": [
+            {
+              "skillId": "explorer_discovery_passive_1",
+              "type": "passive",
+              "name": "Быстрый фокус",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "time_bonus": 0.05 } },
+                { "tier": 2, "effect": { "time_bonus": 0.10 } },
+                { "tier": 3, "effect": { "time_bonus": 0.15 } },
+                { "tier": 4, "effect": { "time_bonus": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "explorer_discovery_passive_2",
+              "type": "passive",
+              "name": "Удержать серию",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "combo_loss_reduction": 0.10 } },
+                { "tier": 2, "effect": { "combo_loss_reduction": 0.20 } },
+                { "tier": 3, "effect": { "combo_loss_reduction": 0.30 } },
+                { "tier": 4, "effect": { "combo_loss_reduction": 0.40 } }
+              ]
+            },
+            {
+              "skillId": "explorer_discovery_active",
+              "type": "active",
+              "name": "Добавить время",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "extra_time_sec": 3 } },
+                { "tier": 2, "effect": { "extra_time_sec": 5 } },
+                { "tier": 3, "effect": { "extra_time_sec": 7 } },
+                { "tier": 4, "effect": { "extra_time_sec": 10 } }
+              ]
+            }
+          ]
+        },
+        {
+          "pathId": "C",
+          "name": "Комфорт",
+          "skills": [
+            {
+              "skillId": "explorer_comfort_passive_1",
+              "type": "passive",
+              "name": "Идеальный бонус",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "perfect_answer_xp_bonus": 0.05 } },
+                { "tier": 2, "effect": { "perfect_answer_xp_bonus": 0.10 } },
+                { "tier": 3, "effect": { "perfect_answer_xp_bonus": 0.15 } },
+                { "tier": 4, "effect": { "perfect_answer_xp_bonus": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "explorer_comfort_passive_2",
+              "type": "passive",
+              "name": "Мягкий повтор",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "retry_penalty_reduction": 0.10 } },
+                { "tier": 2, "effect": { "retry_penalty_reduction": 0.20 } },
+                { "tier": 3, "effect": { "retry_penalty_reduction": 0.30 } },
+                { "tier": 4, "effect": { "retry_penalty_reduction": 0.40 } }
+              ]
+            },
+            {
+              "skillId": "explorer_comfort_active",
+              "type": "active",
+              "name": "Право на ошибку",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "ignore_first_mistake": true } },
+                { "tier": 2, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.9 } },
+                { "tier": 3, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.8 } },
+                { "tier": 4, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.7 } }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "roleId": "scientist",
+      "name": "Учёный",
+      "fantasy": "Ставка на точность, анализ и интеллектуальную дисциплину.",
+      "paths": [
+        {
+          "pathId": "A",
+          "name": "Анализ",
+          "skills": [
+            {
+              "skillId": "scientist_analysis_passive_1",
+              "type": "passive",
+              "name": "Глубокое чтение",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "mistake_penalty_reduction": 0.05 } },
+                { "tier": 2, "effect": { "mistake_penalty_reduction": 0.10 } },
+                { "tier": 3, "effect": { "mistake_penalty_reduction": 0.15 } },
+                { "tier": 4, "effect": { "mistake_penalty_reduction": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "scientist_analysis_passive_2",
+              "type": "passive",
+              "name": "Память на факты",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "xp_bonus": 0.03 } },
+                { "tier": 2, "effect": { "xp_bonus": 0.06 } },
+                { "tier": 3, "effect": { "xp_bonus": 0.09 } },
+                { "tier": 4, "effect": { "xp_bonus": 0.12 } }
+              ]
+            },
+            {
+              "skillId": "scientist_analysis_active",
+              "type": "active",
+              "name": "Убрать неверный вариант",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "eliminate_answers": 1 } },
+                { "tier": 2, "effect": { "eliminate_answers": 1, "cooldown_reduction": 0.1 } },
+                { "tier": 3, "effect": { "eliminate_answers": 2 } },
+                { "tier": 4, "effect": { "eliminate_answers": 2, "cooldown_reduction": 0.2 } }
+              ]
+            }
+          ]
+        },
+        {
+          "pathId": "B",
+          "name": "Стабильность",
+          "skills": [
+            {
+              "skillId": "scientist_consistency_passive_1",
+              "type": "passive",
+              "name": "Устойчивый фокус",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "time_bonus": 0.05 } },
+                { "tier": 2, "effect": { "time_bonus": 0.10 } },
+                { "tier": 3, "effect": { "time_bonus": 0.15 } },
+                { "tier": 4, "effect": { "time_bonus": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "scientist_consistency_passive_2",
+              "type": "passive",
+              "name": "Холодный разум",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "combo_loss_reduction": 0.10 } },
+                { "tier": 2, "effect": { "combo_loss_reduction": 0.20 } },
+                { "tier": 3, "effect": { "combo_loss_reduction": 0.30 } },
+                { "tier": 4, "effect": { "combo_loss_reduction": 0.40 } }
+              ]
+            },
+            {
+              "skillId": "scientist_consistency_active",
+              "type": "active",
+              "name": "Дополнительное время",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "extra_time_sec": 3 } },
+                { "tier": 2, "effect": { "extra_time_sec": 5 } },
+                { "tier": 3, "effect": { "extra_time_sec": 7 } },
+                { "tier": 4, "effect": { "extra_time_sec": 10 } }
+              ]
+            }
+          ]
+        },
+        {
+          "pathId": "C",
+          "name": "Мастерство",
+          "skills": [
+            {
+              "skillId": "scientist_mastery_passive_1",
+              "type": "passive",
+              "name": "Идеальное воспоминание",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "perfect_answer_xp_bonus": 0.05 } },
+                { "tier": 2, "effect": { "perfect_answer_xp_bonus": 0.10 } },
+                { "tier": 3, "effect": { "perfect_answer_xp_bonus": 0.15 } },
+                { "tier": 4, "effect": { "perfect_answer_xp_bonus": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "scientist_mastery_passive_2",
+              "type": "passive",
+              "name": "Долгая память",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "retry_penalty_reduction": 0.10 } },
+                { "tier": 2, "effect": { "retry_penalty_reduction": 0.20 } },
+                { "tier": 3, "effect": { "retry_penalty_reduction": 0.30 } },
+                { "tier": 4, "effect": { "retry_penalty_reduction": 0.40 } }
+              ]
+            },
+            {
+              "skillId": "scientist_mastery_active",
+              "type": "active",
+              "name": "Второй шанс",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "ignore_first_mistake": true } },
+                { "tier": 2, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.9 } },
+                { "tier": 3, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.8 } },
+                { "tier": 4, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.7 } }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "roleId": "adventurer",
+      "name": "Авантюрист",
+      "fantasy": "Рискованные бонусы и награда за высокий темп.",
+      "paths": [
+        {
+          "pathId": "A",
+          "name": "Риск",
+          "skills": [
+            {
+              "skillId": "adventurer_risk_passive_1",
+              "type": "passive",
+              "name": "Цена ошибки",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "mistake_penalty_reduction": 0.03 } },
+                { "tier": 2, "effect": { "mistake_penalty_reduction": 0.06 } },
+                { "tier": 3, "effect": { "mistake_penalty_reduction": 0.10 } },
+                { "tier": 4, "effect": { "mistake_penalty_reduction": 0.14 } }
+              ]
+            },
+            {
+              "skillId": "adventurer_risk_passive_2",
+              "type": "passive",
+              "name": "Бонус риска",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "xp_bonus": 0.04 } },
+                { "tier": 2, "effect": { "xp_bonus": 0.08 } },
+                { "tier": 3, "effect": { "xp_bonus": 0.12 } },
+                { "tier": 4, "effect": { "xp_bonus": 0.16 } }
+              ]
+            },
+            {
+              "skillId": "adventurer_risk_active",
+              "type": "active",
+              "name": "Ва-банк",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "xp_bonus": 0.10 } },
+                { "tier": 2, "effect": { "xp_bonus": 0.15 } },
+                { "tier": 3, "effect": { "xp_bonus": 0.20 } },
+                { "tier": 4, "effect": { "xp_bonus": 0.25 } }
+              ]
+            }
+          ]
+        },
+        {
+          "pathId": "B",
+          "name": "Скорость",
+          "skills": [
+            {
+              "skillId": "adventurer_speed_passive_1",
+              "type": "passive",
+              "name": "Темп",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "time_bonus": 0.06 } },
+                { "tier": 2, "effect": { "time_bonus": 0.12 } },
+                { "tier": 3, "effect": { "time_bonus": 0.18 } },
+                { "tier": 4, "effect": { "time_bonus": 0.24 } }
+              ]
+            },
+            {
+              "skillId": "adventurer_speed_passive_2",
+              "type": "passive",
+              "name": "Сохранение серии",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "combo_loss_reduction": 0.12 } },
+                { "tier": 2, "effect": { "combo_loss_reduction": 0.22 } },
+                { "tier": 3, "effect": { "combo_loss_reduction": 0.32 } },
+                { "tier": 4, "effect": { "combo_loss_reduction": 0.42 } }
+              ]
+            },
+            {
+              "skillId": "adventurer_speed_active",
+              "type": "active",
+              "name": "Адреналин",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "extra_time_sec": 2 } },
+                { "tier": 2, "effect": { "extra_time_sec": 4 } },
+                { "tier": 3, "effect": { "extra_time_sec": 6 } },
+                { "tier": 4, "effect": { "extra_time_sec": 8 } }
+              ]
+            }
+          ]
+        },
+        {
+          "pathId": "C",
+          "name": "Выживание",
+          "skills": [
+            {
+              "skillId": "adventurer_survival_passive_1",
+              "type": "passive",
+              "name": "Награда за идеал",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "perfect_answer_xp_bonus": 0.06 } },
+                { "tier": 2, "effect": { "perfect_answer_xp_bonus": 0.12 } },
+                { "tier": 3, "effect": { "perfect_answer_xp_bonus": 0.18 } },
+                { "tier": 4, "effect": { "perfect_answer_xp_bonus": 0.24 } }
+              ]
+            },
+            {
+              "skillId": "adventurer_survival_passive_2",
+              "type": "passive",
+              "name": "Повтор без потерь",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "retry_penalty_reduction": 0.12 } },
+                { "tier": 2, "effect": { "retry_penalty_reduction": 0.24 } },
+                { "tier": 3, "effect": { "retry_penalty_reduction": 0.36 } },
+                { "tier": 4, "effect": { "retry_penalty_reduction": 0.48 } }
+              ]
+            },
+            {
+              "skillId": "adventurer_survival_active",
+              "type": "active",
+              "name": "Второй шанс",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "ignore_first_mistake": true } },
+                { "tier": 2, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.92 } },
+                { "tier": 3, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.84 } },
+                { "tier": 4, "effect": { "ignore_first_mistake": true, "xp_penalty": 0.76 } }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "roleId": "time_traveler",
+      "name": "Путешественник во времени",
+      "fantasy": "Контроль таймера и тактическая гибкость в сложных сериях.",
+      "paths": [
+        {
+          "pathId": "A",
+          "name": "Настоящее",
+          "skills": [
+            {
+              "skillId": "time_present_passive_1",
+              "type": "passive",
+              "name": "Контроль ошибки",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "mistake_penalty_reduction": 0.05 } },
+                { "tier": 2, "effect": { "mistake_penalty_reduction": 0.10 } },
+                { "tier": 3, "effect": { "mistake_penalty_reduction": 0.15 } },
+                { "tier": 4, "effect": { "mistake_penalty_reduction": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "time_present_passive_2",
+              "type": "passive",
+              "name": "Точный импульс",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "xp_bonus": 0.02 } },
+                { "tier": 2, "effect": { "xp_bonus": 0.04 } },
+                { "tier": 3, "effect": { "xp_bonus": 0.06 } },
+                { "tier": 4, "effect": { "xp_bonus": 0.08 } }
+              ]
+            },
+            {
+              "skillId": "time_present_active",
+              "type": "active",
+              "name": "Контроль времени",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "extra_time_sec": 4 } },
+                { "tier": 2, "effect": { "extra_time_sec": 6 } },
+                { "tier": 3, "effect": { "extra_time_sec": 8 } },
+                { "tier": 4, "effect": { "extra_time_sec": 12 } }
+              ]
+            }
+          ]
+        },
+        {
+          "pathId": "B",
+          "name": "Прошлое",
+          "skills": [
+            {
+              "skillId": "time_past_passive_1",
+              "type": "passive",
+              "name": "Ритм ответа",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "time_bonus": 0.05 } },
+                { "tier": 2, "effect": { "time_bonus": 0.10 } },
+                { "tier": 3, "effect": { "time_bonus": 0.15 } },
+                { "tier": 4, "effect": { "time_bonus": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "time_past_passive_2",
+              "type": "passive",
+              "name": "Стабильная серия",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "combo_loss_reduction": 0.10 } },
+                { "tier": 2, "effect": { "combo_loss_reduction": 0.20 } },
+                { "tier": 3, "effect": { "combo_loss_reduction": 0.30 } },
+                { "tier": 4, "effect": { "combo_loss_reduction": 0.40 } }
+              ]
+            },
+            {
+              "skillId": "time_past_active",
+              "type": "active",
+              "name": "Перемотка",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "retry_penalty_reduction": 0.10 } },
+                { "tier": 2, "effect": { "retry_penalty_reduction": 0.20 } },
+                { "tier": 3, "effect": { "retry_penalty_reduction": 0.30 } },
+                { "tier": 4, "effect": { "retry_penalty_reduction": 0.40 } }
+              ]
+            }
+          ]
+        },
+        {
+          "pathId": "C",
+          "name": "Будущее",
+          "skills": [
+            {
+              "skillId": "time_future_passive_1",
+              "type": "passive",
+              "name": "Идеальный момент",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "perfect_answer_xp_bonus": 0.05 } },
+                { "tier": 2, "effect": { "perfect_answer_xp_bonus": 0.10 } },
+                { "tier": 3, "effect": { "perfect_answer_xp_bonus": 0.15 } },
+                { "tier": 4, "effect": { "perfect_answer_xp_bonus": 0.20 } }
+              ]
+            },
+            {
+              "skillId": "time_future_passive_2",
+              "type": "passive",
+              "name": "Повтор без штрафа",
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "retry_penalty_reduction": 0.10 } },
+                { "tier": 2, "effect": { "retry_penalty_reduction": 0.20 } },
+                { "tier": 3, "effect": { "retry_penalty_reduction": 0.30 } },
+                { "tier": 4, "effect": { "retry_penalty_reduction": 0.40 } }
+              ]
+            },
+            {
+              "skillId": "time_future_active",
+              "type": "active",
+              "name": "Заморозка времени",
+              "usesPerQuiz": 1,
+              "upgradeTiers": [
+                { "tier": 1, "effect": { "extra_time_sec": 3 } },
+                { "tier": 2, "effect": { "extra_time_sec": 5 } },
+                { "tier": 3, "effect": { "extra_time_sec": 7 } },
+                { "tier": 4, "effect": { "extra_time_sec": 10 } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
