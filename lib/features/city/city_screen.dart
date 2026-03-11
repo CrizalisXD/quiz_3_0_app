@@ -1,14 +1,13 @@
-import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:quiz_3_0_app/core/app_state.dart';
 import 'package:quiz_3_0_app/core/audio/audio_manager.dart';
 import 'package:quiz_3_0_app/core/config/game_config.dart';
 import 'package:quiz_3_0_app/core/navigation/animation_routes.dart';
+import 'package:quiz_3_0_app/core/repositories/progress_repository.dart';
 import 'package:quiz_3_0_app/features/home/home_screen.dart' as home;
 import 'package:quiz_3_0_app/features/levels/level_screen.dart';
 
@@ -160,42 +159,15 @@ class CountryProgress {
       };
 }
 
-/// ------------------------------------------------------------
-/// Store (LocalOnly)
-/// ------------------------------------------------------------
-class ProgressStore {
-  final SharedPreferences prefs;
-  ProgressStore(this.prefs);
-
-  String _key(String countryId) => 'progress.$countryId';
-
-  CountryProgress loadCountryProgress(String countryId) {
-    final raw = prefs.getString(_key(countryId));
-    if (raw == null || raw.trim().isEmpty) return CountryProgress.defaults();
-    try {
-      return CountryProgress.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-    } catch (_) {
-      return CountryProgress.defaults();
-    }
-  }
-
-  Future<void> saveCountryProgress(String countryId, CountryProgress p) async {
-    await prefs.setString(_key(countryId), jsonEncode(p.toJson()));
-  }
-}
-
-final progressStoreProvider = FutureProvider<ProgressStore>((ref) async {
-  final prefs = await SharedPreferences.getInstance();
-  return ProgressStore(prefs);
-});
-
 final countryProgressProvider =
     FutureProvider.family<CountryProgress, String>((ref, countryId) async {
-  final store = await ref.watch(progressStoreProvider.future);
-  final loaded = store.loadCountryProgress(countryId);
+  final loadedJson =
+      await ProgressRepository.instance.loadCountryProgress(countryId);
+  final loaded = CountryProgress.fromJson(loadedJson);
   final normalized = _recomputeUnlocksAndPct(loaded);
   // сохраняем нормализованный прогресс, чтобы UI всегда был консистентным
-  await store.saveCountryProgress(countryId, normalized);
+  await ProgressRepository.instance
+      .saveCountryProgress(countryId, normalized.toJson());
   return normalized;
 });
 

@@ -48,7 +48,7 @@ const _countriesMvp = <CountryDef>[
   CountryDef(
     countryId: 'japan',
     name: 'Япония',
-    flagAsset: 'assets/flags/japan.png',
+    flagAsset: 'assets/ui/countries/japan.png',
     cityIds: [
       'japan_city_01',
       'japan_city_02',
@@ -60,7 +60,7 @@ const _countriesMvp = <CountryDef>[
   CountryDef(
     countryId: 'egypt',
     name: 'Египет',
-    flagAsset: 'assets/flags/egypt.png',
+    flagAsset: 'assets/ui/countries/egypt.png',
     cityIds: [
       'egypt_city_01',
       'egypt_city_02',
@@ -72,7 +72,7 @@ const _countriesMvp = <CountryDef>[
   CountryDef(
     countryId: 'france',
     name: 'Франция',
-    flagAsset: 'assets/flags/france.png',
+    flagAsset: 'assets/ui/countries/france.png',
     cityIds: [
       'france_city_01',
       'france_city_02',
@@ -84,7 +84,7 @@ const _countriesMvp = <CountryDef>[
   CountryDef(
     countryId: 'brazil',
     name: 'Бразилия',
-    flagAsset: 'assets/flags/brazil.png',
+    flagAsset: 'assets/ui/countries/brazil.png',
     cityIds: [
       'brazil_city_01',
       'brazil_city_02',
@@ -96,7 +96,7 @@ const _countriesMvp = <CountryDef>[
   CountryDef(
     countryId: 'norway',
     name: 'Норвегия',
-    flagAsset: 'assets/flags/norway.png',
+    flagAsset: 'assets/ui/countries/norway.png',
     cityIds: [
       'norway_city_01',
       'norway_city_02',

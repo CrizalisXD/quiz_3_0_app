@@ -60,7 +60,13 @@ void main() {
 
     await tester.pumpAndSettle();
     await tester.tap(find.text('Уровень 1'));
-    await tester.pumpAndSettle();
+    // Avoid pumpAndSettle here: the dialog starts a periodic timer.
+    await tester.pump();
+    for (int i = 0;
+        i < 20 && find.text('Нет энергии').evaluate().isEmpty;
+        i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
 
     expect(find.text('Нет энергии'), findsOneWidget);
     expect(find.text('Подождать'), findsOneWidget);
