@@ -1,5 +1,6 @@
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/content_validator.dart';
 import 'core/iap/iap_manager.dart';
@@ -27,6 +28,6 @@ Future<void> main() async {
   // FIX #11: Content validation at startup (non-blocking, debug-only warnings)
   ContentValidator.validate();
 
-  // FIX: Remove ProviderScope wrapper here — it's now inside QuizApp._buildApp()
-  runApp(const QuizApp());
+  // Keep a single root ProviderScope for the whole app lifecycle.
+  runApp(const ProviderScope(child: QuizApp()));
 }
