@@ -1679,52 +1679,65 @@ class _QuizScreenState extends ConsumerState<QuizScreen>
                           onTapRoleAbility: _useRoleAbility,
                         ),
                         const SizedBox(height: 8),
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          child: answered
-                              ? Align(
-                                  key: const ValueKey('report'),
-                                  alignment: Alignment.centerLeft,
-                                  child: TextButton.icon(
-                                    onPressed: () {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                            content: Text('Report (TODO)')),
-                                      );
-                                    },
-                                    icon: const Icon(Icons.flag_outlined),
-                                    label: const Text('Пожаловаться на вопрос'),
-                                  ),
-                                )
-                              : const SizedBox.shrink(
-                                  key: ValueKey('report_empty')),
+                        SizedBox(
+                          height: 40,
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 220),
+                            child: answered
+                                ? Align(
+                                    key: const ValueKey('report'),
+                                    alignment: Alignment.centerLeft,
+                                    child: TextButton.icon(
+                                      onPressed: () {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                              content: Text('Report (TODO)')),
+                                        );
+                                      },
+                                      icon: const Icon(Icons.flag_outlined),
+                                      label:
+                                          const Text('Пожаловаться на вопрос'),
+                                    ),
+                                  )
+                                : const SizedBox(
+                                    key: ValueKey('report_empty'),
+                                    width: double.infinity),
+                          ),
                         ),
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          child: showFact
-                              ? _FactBlock(
-                                  key: const ValueKey('fact'), text: q.fact)
-                              : const SizedBox.shrink(
-                                  key: ValueKey('fact_empty')),
+                        SizedBox(
+                          height: 96,
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 220),
+                            child: showFact
+                                ? _FactBlock(
+                                    key: const ValueKey('fact'), text: q.fact)
+                                : const SizedBox(
+                                    key: ValueKey('fact_empty'),
+                                    width: double.infinity),
+                          ),
                         ),
                         const Spacer(),
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          child: answered
-                              ? SizedBox(
-                                  key: const ValueKey('next'),
-                                  width: double.infinity,
-                                  child: ElevatedButton(
-                                    onPressed: _onNext,
-                                    child: Text(
-                                        _idx == session.questionCount - 1
-                                            ? 'Результаты'
-                                            : 'Далее'),
-                                  ),
-                                )
-                              : const SizedBox.shrink(
-                                  key: ValueKey('next_empty')),
+                        SizedBox(
+                          height: 52,
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 220),
+                            child: answered
+                                ? SizedBox(
+                                    key: const ValueKey('next'),
+                                    width: double.infinity,
+                                    child: ElevatedButton(
+                                      onPressed: _onNext,
+                                      child: Text(
+                                          _idx == session.questionCount - 1
+                                              ? 'Результаты'
+                                              : 'Далее'),
+                                    ),
+                                  )
+                                : const SizedBox(
+                                    key: ValueKey('next_empty'),
+                                    width: double.infinity),
+                          ),
                         ),
                       ],
                     ),
@@ -1778,12 +1791,25 @@ class ResultsScreen extends StatefulWidget {
 
 class _ResultsScreenState extends State<ResultsScreen> {
   int _visibleStars = 0;
-  Timer? _timer;
+  int _shownGold = 0;
+  int _shownXp = 0;
+  bool _hudVisible = false;
+  int _baseGold = 0;
+  int _baseGems = 0;
+  int _baseEnergyCur = 0;
+  int _baseEnergyMax = 10;
+  int _baseTotalXp = 0;
+  Timer? _starTimer;
+  Timer? _countTimer;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 120), (t) {
+    _loadHudBase();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _hudVisible = true);
+    });
+    _starTimer = Timer.periodic(const Duration(milliseconds: 120), (t) {
       if (!mounted) return;
       if (_visibleStars >= widget.stars) {
         t.cancel();
@@ -1791,94 +1817,360 @@ class _ResultsScreenState extends State<ResultsScreen> {
       }
       setState(() => _visibleStars += 1);
     });
+    _startCountUp();
+  }
+
+  Future<void> _loadHudBase() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(StorageKeys.profileSnapshotJson);
+    if (raw == null || raw.trim().isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      final snap = (decoded is Map && decoded['profileSnapshot'] is Map)
+          ? Map<String, dynamic>.from(decoded['profileSnapshot'] as Map)
+          : (decoded is Map<String, dynamic>)
+              ? decoded
+              : <String, dynamic>{};
+      final economy = (snap['economy'] is Map)
+          ? Map<String, dynamic>.from(snap['economy'] as Map)
+          : <String, dynamic>{};
+      final energy = (snap['energy'] is Map)
+          ? Map<String, dynamic>.from(snap['energy'] as Map)
+          : <String, dynamic>{};
+      if (!mounted) return;
+      setState(() {
+        _baseGold =
+            ((economy['gold'] as num?)?.toInt() ?? 0) - widget.rewardGold;
+        _baseGems =
+            ((economy['gems'] as num?)?.toInt() ?? 0) - widget.rewardGems;
+        _baseEnergyCur = ((energy['current'] as num?)?.toInt() ?? 0) -
+            widget.rewardEnergyDelta;
+        _baseEnergyMax = (energy['max'] as num?)?.toInt() ?? 10;
+        _baseTotalXp = (snap['xp'] as num?)?.toInt() ?? 0;
+      });
+    } catch (_) {}
+  }
+
+  void _startCountUp() {
+    const totalMs = 650;
+    const stepMs = 16;
+    int elapsed = 0;
+    _countTimer = Timer.periodic(const Duration(milliseconds: stepMs), (t) {
+      elapsed += stepMs;
+      final p = (elapsed / totalMs).clamp(0.0, 1.0);
+      final eased = Curves.easeOutCubic.transform(p);
+      if (!mounted) return;
+      setState(() {
+        _shownGold = (widget.rewardGold * eased).round();
+        _shownXp = (widget.rewardXp * eased).round();
+      });
+      if (elapsed >= totalMs) {
+        t.cancel();
+        setState(() {
+          _shownGold = widget.rewardGold;
+          _shownXp = widget.rewardXp;
+        });
+      }
+    });
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _starTimer?.cancel();
+    _countTimer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final lp = Leveling.computeFromTotalXp(_baseTotalXp + _shownXp);
+    final hudProgress =
+        lp.xpToNext > 0 ? (lp.xpInLevel / lp.xpToNext).clamp(0.0, 1.0) : 1.0;
+
     return WillPopScope(
       onWillPop: () async => false,
-      child: Dialog(
-        backgroundColor: const Color(0xFF1B1E2B),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Результаты',
-                style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 18),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Правильных ответов: ${widget.correctCount} из ${widget.totalQuestions}',
-                style: const TextStyle(
-                    color: Colors.white70, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Награда: +${widget.rewardXp} XP • +${widget.rewardGold} Gold'
-                '${widget.rewardGems > 0 ? ' • +${widget.rewardGems} Gems' : ''}'
-                '${widget.rewardEnergyDelta != 0 ? ' • Energy ${widget.rewardEnergyDelta > 0 ? '+' : ''}${widget.rewardEnergyDelta}' : ''}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                    color: Colors.white60, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(3, (i) {
-                  final filled = i < _visibleStars;
-                  return AnimatedOpacity(
-                    duration: const Duration(milliseconds: 180),
-                    opacity: filled ? 1 : 0.25,
-                    child: Icon(
-                      filled ? Icons.star : Icons.star_border,
-                      color: const Color(0xFFFFD66B),
-                      size: 28,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Stack(
+          children: [
+            Positioned(
+              left: 16,
+              right: 16,
+              top: 12,
+              child: AnimatedSlide(
+                duration: const Duration(milliseconds: 320),
+                curve: Curves.easeOutCubic,
+                offset: _hudVisible ? Offset.zero : const Offset(0, -0.5),
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 240),
+                  opacity: _hudVisible ? 1 : 0,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF111522),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: const Color(0x22FFFFFF)),
                     ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.of(context).pop('home'),
-                      child: const Text('Домой'),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            _TopHudValue(
+                              iconAsset: 'assets/ui/icons/diamond.png',
+                              value: (_baseGems + widget.rewardGems).toString(),
+                              iconColor: const Color(0xFFB9A6FF),
+                            ),
+                            const SizedBox(width: 6),
+                            _TopHudValue(
+                              iconAsset: 'assets/ui/icons/gold.png',
+                              value: (_baseGold + _shownGold).toString(),
+                              iconColor: const Color(0xFFFFD66B),
+                            ),
+                            const SizedBox(width: 6),
+                            _TopHudValue(
+                              iconAsset: 'assets/ui/icons/energy.png',
+                              value:
+                                  '${(_baseEnergyCur + widget.rewardEnergyDelta).clamp(0, _baseEnergyMax)}/$_baseEnergyMax',
+                              iconColor: const Color(0xFF7FFFD4),
+                            ),
+                            const Spacer(),
+                            const _TopHudValue(
+                              icon: Icons.settings,
+                              value: '',
+                              iconColor: Colors.white70,
+                              compact: true,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          height: 26,
+                          width: double.infinity,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: const Color(0xE6FFFFFF),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            'Lv ${lp.level} • ${lp.xpInLevel}/${lp.xpToNext} XP',
+                            style: const TextStyle(
+                              color: Color(0xFF1B1E2B),
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: LinearProgressIndicator(
+                            value: hudProgress,
+                            minHeight: 7,
+                            backgroundColor: Colors.white12,
+                            valueColor: const AlwaysStoppedAnimation<Color>(
+                              Color(0xFF9BD4FF),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.of(context).pop('retry'),
-                      child: const Text('Заново'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () => Navigator.of(context).pop('next'),
-                  child: Text(widget.isLastLevel ? 'Далее' : 'Далее'),
                 ),
               ),
-            ],
-          ),
+            ),
+            Center(
+              child: Dialog(
+                backgroundColor: const Color(0xFF1B1E2B),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                insetPadding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'Результаты',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 18,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Правильных ответов: ${widget.correctCount} из ${widget.totalQuestions}',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      _RewardRow(
+                        iconAsset: 'assets/ui/icons/gold.png',
+                        label: 'Gold',
+                        value: '+$_shownGold',
+                        valueColor: const Color(0xFFFFD66B),
+                      ),
+                      const SizedBox(height: 8),
+                      _RewardRow(
+                        iconAsset: 'assets/fx/xp_orb.png',
+                        label: 'XP',
+                        value: '+$_shownXp',
+                        valueColor: const Color(0xFF9BD4FF),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: List.generate(3, (i) {
+                          final filled = i < _visibleStars;
+                          return AnimatedOpacity(
+                            duration: const Duration(milliseconds: 180),
+                            opacity: filled ? 1 : 0.25,
+                            child: Icon(
+                              filled ? Icons.star : Icons.star_border,
+                              color: const Color(0xFFFFD66B),
+                              size: 28,
+                            ),
+                          );
+                        }),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () =>
+                                  Navigator.of(context).pop('home'),
+                              child: const Text('Домой'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () =>
+                                  Navigator.of(context).pop('retry'),
+                              child: const Text('Заново'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: () => Navigator.of(context).pop('next'),
+                          child: const Text('Далее'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
+      ),
+    );
+  }
+}
+
+class _RewardRow extends StatelessWidget {
+  final String iconAsset;
+  final String label;
+  final String value;
+  final Color valueColor;
+
+  const _RewardRow({
+    required this.iconAsset,
+    required this.label,
+    required this.value,
+    required this.valueColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF161A2A),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0x22FFFFFF)),
+      ),
+      child: Row(
+        children: [
+          Image.asset(
+            iconAsset,
+            width: 18,
+            height: 18,
+            errorBuilder: (_, __, ___) =>
+                const Icon(Icons.circle, color: Colors.white70, size: 16),
+          ),
+          const SizedBox(width: 8),
+          Text(label,
+              style: const TextStyle(
+                  color: Colors.white70, fontWeight: FontWeight.w800)),
+          const Spacer(),
+          Text(value,
+              style: TextStyle(color: valueColor, fontWeight: FontWeight.w900)),
+        ],
+      ),
+    );
+  }
+}
+
+class _TopHudValue extends StatelessWidget {
+  final String? iconAsset;
+  final IconData? icon;
+  final String value;
+  final Color iconColor;
+  final bool compact;
+
+  const _TopHudValue({
+    this.iconAsset,
+    this.icon,
+    required this.value,
+    required this.iconColor,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: BoxConstraints(minWidth: compact ? 36 : 74),
+      padding: EdgeInsets.symmetric(
+          horizontal: compact ? 8 : 10, vertical: compact ? 7 : 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F1320),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0x22FFFFFF)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (iconAsset != null)
+            Image.asset(
+              iconAsset!,
+              width: compact ? 14 : 16,
+              height: compact ? 14 : 16,
+              errorBuilder: (_, __, ___) =>
+                  Icon(Icons.circle, color: iconColor, size: 12),
+            )
+          else if (icon != null)
+            Icon(icon, color: iconColor, size: compact ? 14 : 16),
+          if (value.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            Text(
+              value,
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 12),
+            ),
+          ],
+        ],
       ),
     );
   }

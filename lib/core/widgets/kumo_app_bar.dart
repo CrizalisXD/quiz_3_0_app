@@ -34,24 +34,28 @@ class KumoAppBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final textColor = lightTheme ? Colors.black : Colors.white;
     final toolbarH = math.max(kToolbarHeight, backButtonSize + 16);
+    final showBack = onBack != null;
 
     return AppBar(
       elevation: 0,
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       toolbarHeight: toolbarH,
-      leadingWidth: backButtonSize + 24,
-      leading: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onBack ?? () => Navigator.of(context).maybePop(),
-        child: Center(
-          child: Icon(
-            Icons.arrow_back_ios_new_rounded,
-            color: textColor,
-            size: backButtonSize * 0.65,
-          ),
-        ),
-      ),
+      leadingWidth: showBack ? backButtonSize + 24 : 0,
+      leading: showBack
+          ? GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onBack,
+              child: Center(
+                child: Icon(
+                  Icons.arrow_back_ios_new_rounded,
+                  color: textColor,
+                  size: backButtonSize * 0.65,
+                ),
+              ),
+            )
+          : null,
+      automaticallyImplyLeading: false,
       title: Text(
         title,
         style: TextStyle(
@@ -61,7 +65,13 @@ class KumoAppBar extends StatelessWidget implements PreferredSizeWidget {
         ),
       ),
       centerTitle: true,
-      actions: trailing != null ? [trailing!] : null,
+      actions: trailing != null
+          ? [
+              const SizedBox(width: 6),
+              trailing!,
+              const SizedBox(width: 8),
+            ]
+          : null,
       bottom: PreferredSize(
         preferredSize: const Size.fromHeight(1),
         child: Container(

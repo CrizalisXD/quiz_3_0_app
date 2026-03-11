@@ -68,16 +68,19 @@ class _KumoBottomNavBarState extends State<KumoBottomNavBar>
 
   @override
   Widget build(BuildContext context) {
+    const horizontalInset = 10.0;
     return SizedBox(
       height: 92,
       child: LayoutBuilder(
         builder: (context, c) {
           final width = c.maxWidth;
-          final itemWidth = width / 4.0;
+          final contentWidth = width - horizontalInset * 2;
+          final itemWidth = contentWidth / 4.0;
           return AnimatedBuilder(
             animation: _anim,
             builder: (context, _) {
-              final activeCenterX = (itemWidth * _anim.value) + itemWidth / 2;
+              final activeCenterX =
+                  horizontalInset + (itemWidth * _anim.value) + itemWidth / 2;
               return Stack(
                 alignment: Alignment.bottomCenter,
                 children: [

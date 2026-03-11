@@ -269,6 +269,8 @@ class _HomeScreenState extends State<HomeScreen>
   final _store = LocalSnapshotStore();
 
   Map<String, dynamic>? _snapshot;
+  Map<String, int> _legacyCountryStars = const <String, int>{};
+  Map<String, bool> _legacyCountryUnlockRule = const <String, bool>{};
   bool _loading = true;
   Timer? _uiTicker;
   bool _routeSubscribed = false;
@@ -335,9 +337,46 @@ class _HomeScreenState extends State<HomeScreen>
 
   Future<void> _load() async {
     final snap = await _store.readSnapshot();
+    final prefs = await SharedPreferences.getInstance();
+
+    final legacyStars = <String, int>{};
+    final legacyUnlock = <String, bool>{};
+    for (final country in _countriesMvp) {
+      final raw = prefs.getString('progress.${country.countryId}');
+      if (raw == null || raw.trim().isEmpty) continue;
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map || decoded['cities'] is! Map) continue;
+        final cities = Map<String, dynamic>.from(decoded['cities'] as Map);
+        int stars = 0;
+        bool unlockRule = true;
+        for (int i = 1; i <= GameConfig.citiesPerCountry; i++) {
+          final cityId = 'city_$i';
+          final city = cities[cityId];
+          if (city is! Map || city['levels'] is! Map) {
+            unlockRule = false;
+            continue;
+          }
+          final levels = Map<String, dynamic>.from(city['levels'] as Map);
+          for (int l = 1; l <= GameConfig.levelsPerCity; l++) {
+            final node = levels['$l'];
+            final best =
+                (node is Map) ? ((node['bestStars'] as num?)?.toInt() ?? 0) : 0;
+            stars += best;
+            if (best < 1) unlockRule = false;
+          }
+        }
+        legacyStars[country.countryId] = stars;
+        legacyUnlock[country.countryId] = unlockRule;
+      } catch (_) {
+        // ignore broken legacy payload
+      }
+    }
     if (!mounted) return;
     setState(() {
       _snapshot = snap;
+      _legacyCountryStars = legacyStars;
+      _legacyCountryUnlockRule = legacyUnlock;
       _loading = false;
     });
   }
@@ -346,6 +385,8 @@ class _HomeScreenState extends State<HomeScreen>
   bool _isCountryUnlocked(int index, Map<String, dynamic> snapshot) {
     if (index == 0) return true;
     final prev = _countriesMvp[index - 1];
+    final legacy = _legacyCountryUnlockRule[prev.countryId];
+    if (legacy != null) return legacy;
     return _store.countryMeetsUnlockRule(snapshot, prev);
   }
 
@@ -506,7 +547,8 @@ class _HomeScreenState extends State<HomeScreen>
                     final c = _countriesMvp[i];
                     final unlocked = _isCountryUnlocked(i, snap);
 
-                    final earnedStars = _store.countryEarnedStars(snap, c);
+                    final earnedStars = _legacyCountryStars[c.countryId] ??
+                        _store.countryEarnedStars(snap, c);
                     final maxStars = c.cityIds.length *
                         GameConfig.levelsPerCity *
                         GameConfig.maxStarsPerLevel;
@@ -965,12 +1007,8 @@ class _CountryCardState extends State<_CountryCard> {
                         ],
                       ),
                     ),
-                    // NEW: “кнопка” справа как PNG (если нет файла — fallback Icon)
-                    widget.unlocked
-                        ? const Icon(Icons.chevron_right_rounded,
-                            size: 34, color: Colors.white70)
-                        : const Icon(Icons.lock,
-                            size: 26, color: Colors.white70),
+                    if (!widget.unlocked)
+                      const Icon(Icons.lock, size: 26, color: Colors.white70),
                   ],
                 ),
               ),
@@ -1011,7 +1049,7 @@ class _Pill extends StatelessWidget {
 const String _kHomeBgAsset = 'assets/bg/home/home.png';
 
 // Top bar icons (переименуй под свои реальные файлы)
-const String _kIconSettings = 'assets/ui/icons/settings.jpeg';
+const String _kIconSettings = 'assets/ui/icons/settings.png';
 const String _kIconGold = 'assets/ui/icons/gold.png';
 const String _kIconGems = 'assets/ui/icons/diamond.png';
 const String _kIconEnergy = 'assets/ui/icons/energy.png';
