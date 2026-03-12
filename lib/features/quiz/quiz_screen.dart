@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -1789,7 +1790,8 @@ class ResultsScreen extends StatefulWidget {
   State<ResultsScreen> createState() => _ResultsScreenState();
 }
 
-class _ResultsScreenState extends State<ResultsScreen> {
+class _ResultsScreenState extends State<ResultsScreen>
+    with TickerProviderStateMixin {
   int _visibleStars = 0;
   int _shownGold = 0;
   int _shownXp = 0;
@@ -1799,6 +1801,16 @@ class _ResultsScreenState extends State<ResultsScreen> {
   int _baseEnergyCur = 0;
   int _baseEnergyMax = 10;
   int _baseTotalXp = 0;
+  int _lastAnimatedLevel = 1;
+  final GlobalKey _stackKey = GlobalKey();
+  final GlobalKey _goldRowKey = GlobalKey();
+  final GlobalKey _xpRowKey = GlobalKey();
+  final GlobalKey _goldHudKey = GlobalKey();
+  final GlobalKey _xpHudKey = GlobalKey();
+  AnimationController? _flightCtrl;
+  AnimationController? _levelPulseCtrl;
+  List<_RewardFlight> _flights = const <_RewardFlight>[];
+  bool _flightStarted = false;
   Timer? _starTimer;
   Timer? _countTimer;
 
@@ -1818,6 +1830,80 @@ class _ResultsScreenState extends State<ResultsScreen> {
       setState(() => _visibleStars += 1);
     });
     _startCountUp();
+    _flightCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1300),
+    )..addListener(() {
+        if (mounted) setState(() {});
+      });
+    _levelPulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+    )..addListener(() {
+        if (mounted) setState(() {});
+      });
+
+    // Start flights after layout/hud appear.
+    Future<void>.delayed(const Duration(milliseconds: 360), _tryStartFlights);
+  }
+
+  Future<void> _tryStartFlights() async {
+    if (!mounted || _flightStarted) return;
+    final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stackBox == null) return;
+
+    final goldFrom = _centerGlobal(_goldRowKey);
+    final xpFrom = _centerGlobal(_xpRowKey);
+    final goldTo = _centerGlobal(_goldHudKey);
+    final xpTo = _centerGlobal(_xpHudKey);
+    if (goldFrom == null || xpFrom == null || goldTo == null || xpTo == null) {
+      // One more frame retry.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _tryStartFlights());
+      return;
+    }
+
+    Offset toLocal(Offset g) => stackBox.globalToLocal(g);
+
+    final flights = <_RewardFlight>[];
+    final rnd = Random();
+    for (int i = 0; i < 9; i++) {
+      final from = toLocal(goldFrom + Offset((rnd.nextDouble() - 0.5) * 18, 0));
+      final to = toLocal(goldTo + Offset((rnd.nextDouble() - 0.5) * 12, 0));
+      flights.add(_RewardFlight(
+        from: from,
+        to: to,
+        color: const Color(0xFFFFD66B),
+        asset: 'assets/ui/icons/gold.png',
+        delayMs: i * 45,
+        durationMs: 560,
+        size: 12 + rnd.nextDouble() * 4,
+      ));
+    }
+    for (int i = 0; i < 6; i++) {
+      final from = toLocal(xpFrom + Offset((rnd.nextDouble() - 0.5) * 16, 0));
+      final to = toLocal(xpTo + Offset((rnd.nextDouble() - 0.5) * 10, 0));
+      flights.add(_RewardFlight(
+        from: from,
+        to: to,
+        color: const Color(0xFF9BD4FF),
+        asset: 'assets/fx/xp_orb.png',
+        delayMs: 140 + i * 55,
+        durationMs: 520,
+        size: 10 + rnd.nextDouble() * 3,
+      ));
+    }
+
+    setState(() {
+      _flights = flights;
+      _flightStarted = true;
+    });
+    _flightCtrl?.forward(from: 0);
+  }
+
+  Offset? _centerGlobal(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached) return null;
+    return box.localToGlobal(box.size.center(Offset.zero));
   }
 
   Future<void> _loadHudBase() async {
@@ -1847,6 +1933,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
             widget.rewardEnergyDelta;
         _baseEnergyMax = (energy['max'] as num?)?.toInt() ?? 10;
         _baseTotalXp = (snap['xp'] as num?)?.toInt() ?? 0;
+        _lastAnimatedLevel = Leveling.computeFromTotalXp(_baseTotalXp).level;
       });
     } catch (_) {}
   }
@@ -1864,12 +1951,24 @@ class _ResultsScreenState extends State<ResultsScreen> {
         _shownGold = (widget.rewardGold * eased).round();
         _shownXp = (widget.rewardXp * eased).round();
       });
+      final currentLevel =
+          Leveling.computeFromTotalXp(_baseTotalXp + _shownXp).level;
+      if (currentLevel > _lastAnimatedLevel) {
+        _lastAnimatedLevel = currentLevel;
+        _levelPulseCtrl?.forward(from: 0);
+      }
       if (elapsed >= totalMs) {
         t.cancel();
         setState(() {
           _shownGold = widget.rewardGold;
           _shownXp = widget.rewardXp;
         });
+        final finalLevel =
+            Leveling.computeFromTotalXp(_baseTotalXp + _shownXp).level;
+        if (finalLevel > _lastAnimatedLevel) {
+          _lastAnimatedLevel = finalLevel;
+          _levelPulseCtrl?.forward(from: 0);
+        }
       }
     });
   }
@@ -1878,6 +1977,8 @@ class _ResultsScreenState extends State<ResultsScreen> {
   void dispose() {
     _starTimer?.cancel();
     _countTimer?.cancel();
+    _flightCtrl?.dispose();
+    _levelPulseCtrl?.dispose();
     super.dispose();
   }
 
@@ -1886,12 +1987,16 @@ class _ResultsScreenState extends State<ResultsScreen> {
     final lp = Leveling.computeFromTotalXp(_baseTotalXp + _shownXp);
     final hudProgress =
         lp.xpToNext > 0 ? (lp.xpInLevel / lp.xpToNext).clamp(0.0, 1.0) : 1.0;
+    final pulseT = _levelPulseCtrl?.value ?? 0.0;
+    final pulse = 1.0 + 0.08 * (1 - (2 * pulseT - 1).abs());
+    final glow = (1.0 - (2 * pulseT - 1).abs()).clamp(0.0, 1.0);
 
     return WillPopScope(
       onWillPop: () async => false,
       child: Material(
         type: MaterialType.transparency,
         child: Stack(
+          key: _stackKey,
           children: [
             Positioned(
               left: 16,
@@ -1922,6 +2027,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                             ),
                             const SizedBox(width: 6),
                             _TopHudValue(
+                              key: _goldHudKey,
                               iconAsset: 'assets/ui/icons/gold.png',
                               value: (_baseGold + _shownGold).toString(),
                               iconColor: const Color(0xFFFFD66B),
@@ -1943,19 +2049,31 @@ class _ResultsScreenState extends State<ResultsScreen> {
                           ],
                         ),
                         const SizedBox(height: 8),
-                        Container(
-                          height: 26,
-                          width: double.infinity,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: const Color(0xE6FFFFFF),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Text(
-                            'Lv ${lp.level} • ${lp.xpInLevel}/${lp.xpToNext} XP',
-                            style: const TextStyle(
-                              color: Color(0xFF1B1E2B),
-                              fontWeight: FontWeight.w900,
+                        Transform.scale(
+                          scale: pulse,
+                          child: Container(
+                            key: _xpHudKey,
+                            height: 26,
+                            width: double.infinity,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: const Color(0xE6FFFFFF),
+                              borderRadius: BorderRadius.circular(14),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFF9BD4FF)
+                                      .withValues(alpha: 0.35 * glow),
+                                  blurRadius: 14 + 12 * glow,
+                                  spreadRadius: 0.4 + 0.6 * glow,
+                                ),
+                              ],
+                            ),
+                            child: Text(
+                              'Lv ${lp.level} • ${lp.xpInLevel}/${lp.xpToNext} XP',
+                              style: const TextStyle(
+                                color: Color(0xFF1B1E2B),
+                                fontWeight: FontWeight.w900,
+                              ),
                             ),
                           ),
                         ),
@@ -2008,6 +2126,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                       ),
                       const SizedBox(height: 10),
                       _RewardRow(
+                        key: _goldRowKey,
                         iconAsset: 'assets/ui/icons/gold.png',
                         label: 'Gold',
                         value: '+$_shownGold',
@@ -2015,6 +2134,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                       ),
                       const SizedBox(height: 8),
                       _RewardRow(
+                        key: _xpRowKey,
                         iconAsset: 'assets/fx/xp_orb.png',
                         label: 'XP',
                         value: '+$_shownXp',
@@ -2069,10 +2189,53 @@ class _ResultsScreenState extends State<ResultsScreen> {
                 ),
               ),
             ),
+            if (_flightStarted && _flightCtrl != null)
+              ..._buildFlightWidgets(_flightCtrl!.value),
           ],
         ),
       ),
     );
+  }
+
+  List<Widget> _buildFlightWidgets(double t) {
+    const totalMs = 1300.0;
+    final elapsedMs = t * totalMs;
+    return _flights.map((f) {
+      final localT = ((elapsedMs - f.delayMs) / f.durationMs).clamp(0.0, 1.0);
+      if (localT <= 0 || localT >= 1) return const SizedBox.shrink();
+      final eased = Curves.easeOutCubic.transform(localT);
+      final pos = _quadBezier(f.from, f.control, f.to, eased);
+      final opacity = (1.0 - localT * 0.9).clamp(0.0, 1.0);
+      final scale = lerpDouble(1.0, 0.76, localT) ?? 1.0;
+      return Positioned(
+        left: pos.dx - f.size / 2,
+        top: pos.dy - f.size / 2,
+        child: Opacity(
+          opacity: opacity,
+          child: Transform.scale(
+            scale: scale,
+            child: Image.asset(
+              f.asset,
+              width: f.size,
+              height: f.size,
+              errorBuilder: (_, __, ___) => Container(
+                width: f.size,
+                height: f.size,
+                decoration:
+                    BoxDecoration(color: f.color, shape: BoxShape.circle),
+              ),
+            ),
+          ),
+        ),
+      );
+    }).toList();
+  }
+
+  Offset _quadBezier(Offset p0, Offset p1, Offset p2, double t) {
+    final u = 1 - t;
+    final x = (u * u * p0.dx) + (2 * u * t * p1.dx) + (t * t * p2.dx);
+    final y = (u * u * p0.dy) + (2 * u * t * p1.dy) + (t * t * p2.dy);
+    return Offset(x, y);
   }
 }
 
@@ -2083,6 +2246,7 @@ class _RewardRow extends StatelessWidget {
   final Color valueColor;
 
   const _RewardRow({
+    super.key,
     required this.iconAsset,
     required this.label,
     required this.value,
@@ -2129,6 +2293,7 @@ class _TopHudValue extends StatelessWidget {
   final bool compact;
 
   const _TopHudValue({
+    super.key,
     this.iconAsset,
     this.icon,
     required this.value,
@@ -2174,6 +2339,28 @@ class _TopHudValue extends StatelessWidget {
       ),
     );
   }
+}
+
+class _RewardFlight {
+  final Offset from;
+  final Offset to;
+  final Color color;
+  final String asset;
+  final int delayMs;
+  final int durationMs;
+  final double size;
+
+  const _RewardFlight({
+    required this.from,
+    required this.to,
+    required this.color,
+    required this.asset,
+    required this.delayMs,
+    required this.durationMs,
+    required this.size,
+  });
+
+  Offset get control => Offset((from.dx + to.dx) / 2, min(from.dy, to.dy) - 84);
 }
 
 // FIX: эти виджеты должны существовать как top-level class'ы (иначе build их не найдёт)
