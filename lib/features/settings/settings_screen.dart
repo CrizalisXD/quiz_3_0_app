@@ -9,16 +9,33 @@ import 'package:quiz_3_0_app/core/audio/audio_manager.dart';
 import 'package:quiz_3_0_app/core/iap/iap_manager.dart';
 import 'package:quiz_3_0_app/core/widgets/kumo_app_bar.dart';
 
-/// -----------------------------
-/// Settings contract (Data contracts.md)
-/// -----------------------------
+final ValueNotifier<Locale> appLocaleNotifier =
+    ValueNotifier<Locale>(const Locale('ru'));
+
+Locale _localeFromCode(String code) =>
+    code.toLowerCase() == 'ru' ? const Locale('ru') : const Locale('en');
+
+void setGlobalLocaleCode(String code) {
+  appLocaleNotifier.value = _localeFromCode(code);
+}
+
+Future<void> bootstrapAppSettings() async {
+  final prefs = await SharedPreferences.getInstance();
+  final store = SettingsStore(prefs);
+  final settings = await store.load();
+  final applier = RealSettingsApplier();
+  applier.applyLanguage(language: settings.language);
+  applier.applySfx(enabled: settings.sfxEnabled, volume: settings.sfxVolume);
+  applier.applyMusic(
+      enabled: settings.musicEnabled, volume: settings.musicVolume);
+}
+
 class AppSettings {
-  final String language; // "ru" | "en"
+  final String language; // ru|en
   final bool sfxEnabled;
   final double sfxVolume; // 0..1
-  final bool musicEnabled; // BGM
+  final bool musicEnabled;
   final double musicVolume; // 0..1
-  final bool vibrationEnabled;
 
   const AppSettings({
     required this.language,
@@ -26,7 +43,6 @@ class AppSettings {
     required this.sfxVolume,
     required this.musicEnabled,
     required this.musicVolume,
-    required this.vibrationEnabled,
   });
 
   AppSettings copyWith({
@@ -35,7 +51,6 @@ class AppSettings {
     double? sfxVolume,
     bool? musicEnabled,
     double? musicVolume,
-    bool? vibrationEnabled,
   }) {
     return AppSettings(
       language: language ?? this.language,
@@ -43,7 +58,6 @@ class AppSettings {
       sfxVolume: sfxVolume ?? this.sfxVolume,
       musicEnabled: musicEnabled ?? this.musicEnabled,
       musicVolume: musicVolume ?? this.musicVolume,
-      vibrationEnabled: vibrationEnabled ?? this.vibrationEnabled,
     );
   }
 
@@ -54,23 +68,17 @@ class AppSettings {
       sfxVolume: 0.8,
       musicEnabled: true,
       musicVolume: 0.6,
-      vibrationEnabled: true,
     );
   }
 }
 
-/// -----------------------------
-/// Local storage (LocalOnly)
-/// -----------------------------
 class SettingsStore {
-  static const _kLanguage = 'settings.language';
-  static const _kSfxEnabled = 'settings.sfxEnabled';
-  static const _kSfxVolume = 'settings.sfxVolume';
-  static const _kMusicEnabled = 'settings.musicEnabled';
-  static const _kMusicVolume = 'settings.musicVolume';
-  static const _kVibrationEnabled = 'settings.vibrationEnabled';
+  static const kLanguage = 'settings.language';
+  static const kSfxEnabled = 'settings.sfxEnabled';
+  static const kSfxVolume = 'settings.sfxVolume';
+  static const kMusicEnabled = 'settings.musicEnabled';
+  static const kMusicVolume = 'settings.musicVolume';
 
-  // Backward-compat keys (если ранее называли bgm*)
   static const _kBgmEnabledLegacy = 'settings.bgmEnabled';
   static const _kBgmVolumeLegacy = 'settings.bgmVolume';
 
@@ -78,105 +86,65 @@ class SettingsStore {
   SettingsStore(this.prefs);
 
   Future<AppSettings> load() async {
-    final hasAny = prefs.containsKey(_kLanguage) ||
-        prefs.containsKey(_kSfxEnabled) ||
-        prefs.containsKey(_kSfxVolume) ||
-        prefs.containsKey(_kMusicEnabled) ||
-        prefs.containsKey(_kMusicVolume) ||
-        prefs.containsKey(_kVibrationEnabled) ||
+    final hasAny = prefs.containsKey(kLanguage) ||
+        prefs.containsKey(kSfxEnabled) ||
+        prefs.containsKey(kSfxVolume) ||
+        prefs.containsKey(kMusicEnabled) ||
+        prefs.containsKey(kMusicVolume) ||
         prefs.containsKey(_kBgmEnabledLegacy) ||
         prefs.containsKey(_kBgmVolumeLegacy);
 
     final initialLanguage = _autoLanguage();
-
     if (!hasAny) {
       final defaults = AppSettings.defaults(initialLanguage: initialLanguage);
       await save(defaults);
       return defaults;
     }
 
-    final language = prefs.getString(_kLanguage) ?? initialLanguage;
-
-    final sfxEnabled = prefs.getBool(_kSfxEnabled) ?? true;
-    final sfxVolume = (prefs.getDouble(_kSfxVolume) ?? 0.8).clamp(0.0, 1.0);
-
-    // music* — canonical, bgm* — legacy fallback
-    final musicEnabled = prefs.getBool(_kMusicEnabled) ??
-        prefs.getBool(_kBgmEnabledLegacy) ??
-        true;
-    final musicVolume = (prefs.getDouble(_kMusicVolume) ??
-            prefs.getDouble(_kBgmVolumeLegacy) ??
-            0.6)
-        .clamp(0.0, 1.0);
-
-    final vibrationEnabled = prefs.getBool(_kVibrationEnabled) ?? true;
-
     return AppSettings(
-      language: language,
-      sfxEnabled: sfxEnabled,
-      sfxVolume: sfxVolume,
-      musicEnabled: musicEnabled,
-      musicVolume: musicVolume,
-      vibrationEnabled: vibrationEnabled,
+      language: prefs.getString(kLanguage) ?? initialLanguage,
+      sfxEnabled: prefs.getBool(kSfxEnabled) ?? true,
+      sfxVolume: (prefs.getDouble(kSfxVolume) ?? 0.8).clamp(0.0, 1.0),
+      musicEnabled: prefs.getBool(kMusicEnabled) ??
+          prefs.getBool(_kBgmEnabledLegacy) ??
+          true,
+      musicVolume: (prefs.getDouble(kMusicVolume) ??
+              prefs.getDouble(_kBgmVolumeLegacy) ??
+              0.6)
+          .clamp(0.0, 1.0),
     );
   }
 
   Future<void> save(AppSettings s) async {
-    await prefs.setString(_kLanguage, s.language);
-    await prefs.setBool(_kSfxEnabled, s.sfxEnabled);
-    await prefs.setDouble(_kSfxVolume, s.sfxVolume);
-    await prefs.setBool(_kMusicEnabled, s.musicEnabled);
-    await prefs.setDouble(_kMusicVolume, s.musicVolume);
-    await prefs.setBool(_kVibrationEnabled, s.vibrationEnabled);
+    await prefs.setString(kLanguage, s.language);
+    await prefs.setBool(kSfxEnabled, s.sfxEnabled);
+    await prefs.setDouble(kSfxVolume, s.sfxVolume);
+    await prefs.setBool(kMusicEnabled, s.musicEnabled);
+    await prefs.setDouble(kMusicVolume, s.musicVolume);
   }
 
   String _autoLanguage() {
-    // Setting screen.md + Data contracts.md:
-    // если systemLocale == ru-* -> ru, иначе en
     final locale = PlatformDispatcher.instance.locale;
-    final lang = locale.languageCode.toLowerCase();
-    return lang == 'ru' ? 'ru' : 'en';
-    // Примечание: en — дефолт для всех прочих локалей.
+    return locale.languageCode.toLowerCase() == 'ru' ? 'ru' : 'en';
   }
 }
 
-/// -----------------------------
-/// Apply hooks (реальное применение)
-/// -----------------------------
-/// В проекте у вас уже есть аудио-система (по коду в переписке видно BGM/SFX ключи).
-/// Здесь оставлены хуки: подключите к вашему AudioService/AudioController.
 abstract class SettingsApplier {
   void applySfx({required bool enabled, required double volume});
   void applyMusic({required bool enabled, required double volume});
-  void applyVibration({required bool enabled});
   void applyLanguage({required String language});
 }
 
-class NoopSettingsApplier implements SettingsApplier {
-  @override
-  void applyLanguage({required String language}) {}
-
-  @override
-  void applyMusic({required bool enabled, required double volume}) {}
-
-  @override
-  void applySfx({required bool enabled, required double volume}) {}
-
-  @override
-  void applyVibration({required bool enabled}) {}
-}
-
-// FIX #6/#8: Real applier that connects to AudioManager
 class RealSettingsApplier implements SettingsApplier {
   @override
   void applyLanguage({required String language}) {
-    // TODO: wire to localization system when implemented
+    setGlobalLocaleCode(language);
   }
 
   @override
   void applyMusic({required bool enabled, required double volume}) {
     final am = AudioManager.instance;
-    am.setMuted(!enabled);
+    am.setBgmMuted(!enabled);
     am.setBgmVolume(volume);
   }
 
@@ -186,46 +154,27 @@ class RealSettingsApplier implements SettingsApplier {
     am.setSfxMuted(!enabled);
     am.setSfxVolume(volume);
   }
-
-  @override
-  void applyVibration({required bool enabled}) {
-    // TODO: wire to HapticFeedback service
-  }
 }
 
-/// -----------------------------
-/// Controller (Riverpod)
-/// -----------------------------
-final settingsStoreProvider = FutureProvider<SettingsStore>((ref) async {
-  final prefs = await SharedPreferences.getInstance();
-  return SettingsStore(prefs);
-});
-
-final settingsApplierProvider = Provider<SettingsApplier>((ref) {
-  return RealSettingsApplier();
-});
-
 class SettingsController extends StateNotifier<AsyncValue<AppSettings>> {
-  final SettingsStore store;
   final SettingsApplier applier;
+  SettingsStore? _store;
 
-  SettingsController({required this.store, required this.applier})
+  SettingsController({required this.applier})
       : super(const AsyncValue.loading()) {
     _init();
   }
 
   Future<void> _init() async {
     try {
-      final s = await store.load();
+      final prefs = await SharedPreferences.getInstance();
+      _store = SettingsStore(prefs);
+      final s = await _store!.load();
       if (!mounted) return;
       state = AsyncValue.data(s);
-      if (!mounted) return;
-
-      // Мгновенно применяем при загрузке (чтобы соответствовало "применяется без перезапуска")
       applier.applyLanguage(language: s.language);
       applier.applySfx(enabled: s.sfxEnabled, volume: s.sfxVolume);
       applier.applyMusic(enabled: s.musicEnabled, volume: s.musicVolume);
-      applier.applyVibration(enabled: s.vibrationEnabled);
     } catch (e, st) {
       if (!mounted) return;
       state = AsyncValue.error(e, st);
@@ -233,22 +182,18 @@ class SettingsController extends StateNotifier<AsyncValue<AppSettings>> {
   }
 
   Future<void> _set(AppSettings next) async {
-    if (!mounted) return;
+    if (!mounted || _store == null) return;
     state = AsyncValue.data(next);
-    await store.save(next);
+    await _store!.save(next);
     if (!mounted) return;
-
-    // Применение мгновенно (Setting screen.md)
     applier.applyLanguage(language: next.language);
     applier.applySfx(enabled: next.sfxEnabled, volume: next.sfxVolume);
     applier.applyMusic(enabled: next.musicEnabled, volume: next.musicVolume);
-    applier.applyVibration(enabled: next.vibrationEnabled);
   }
 
   Future<void> setLanguage(String lang) async {
     final s = state.valueOrNull;
-    if (s == null) return;
-    if (lang != 'ru' && lang != 'en') return;
+    if (s == null || (lang != 'ru' && lang != 'en')) return;
     await _set(s.copyWith(language: lang));
   }
 
@@ -275,92 +220,21 @@ class SettingsController extends StateNotifier<AsyncValue<AppSettings>> {
     if (s == null) return;
     await _set(s.copyWith(musicVolume: v.clamp(0.0, 1.0)));
   }
-
-  Future<void> setVibrationEnabled(bool v) async {
-    final s = state.valueOrNull;
-    if (s == null) return;
-    await _set(s.copyWith(vibrationEnabled: v));
-  }
 }
 
 final settingsControllerProvider =
     StateNotifierProvider<SettingsController, AsyncValue<AppSettings>>((ref) {
-  final storeAsync = ref.watch(settingsStoreProvider);
-  final applier = ref.watch(settingsApplierProvider);
-
-  // В Riverpod нельзя напрямую await внутри provider без AsyncValue,
-  // поэтому строим контроллер только когда store готов.
-  return storeAsync.when(
-    data: (store) => SettingsController(store: store, applier: applier),
-    loading: () => SettingsController(
-      store: SettingsStore(ThrowingSharedPreferences()),
-      applier: applier,
-    ),
-    error: (e, st) => SettingsController(
-      store: SettingsStore(ThrowingSharedPreferences()),
-      applier: applier,
-    ),
-  );
+  return SettingsController(applier: RealSettingsApplier());
 });
 
-/// Вспомогательный prefs-объект, который падает,
-/// если контроллер создан раньше, чем реальный prefs.
-/// Это упрощает код провайдера без лишних фабрик.
-class ThrowingSharedPreferences implements SharedPreferences {
-  Never _no() => throw StateError('SharedPreferences not ready');
-
-  @override
-  bool containsKey(String key) => _no();
-  @override
-  Object? get(String key) => _no();
-  @override
-  bool? getBool(String key) => _no();
-  @override
-  double? getDouble(String key) => _no();
-  @override
-  int? getInt(String key) => _no();
-  @override
-  Set<String> getKeys() => _no();
-  @override
-  String? getString(String key) => _no();
-  @override
-  List<String>? getStringList(String key) => _no();
-  @override
-  Future<bool> clear() => Future.value(_no());
-  @override
-  Future<bool> commit() => Future.value(_no());
-  @override
-  Future<void> reload() async => _no();
-  @override
-  Future<bool> remove(String key) => Future.value(_no());
-  @override
-  Future<bool> setBool(String key, bool value) => Future.value(_no());
-  @override
-  Future<bool> setDouble(String key, double value) => Future.value(_no());
-  @override
-  Future<bool> setInt(String key, int value) => Future.value(_no());
-  @override
-  Future<bool> setString(String key, String value) => Future.value(_no());
-  @override
-  Future<bool> setStringList(String key, List<String> value) =>
-      Future.value(_no());
-}
-
-/// -----------------------------
-/// Account actions
-/// -----------------------------
-/// В документах: гостю показать "Привязать email (Apple/Google)",
-/// авторизованному — инфо и "Выйти".
-/// Здесь оставлены точки интеграции, т.к. ваш Auth слой уже существует (current_user.dart и т.п.).
 abstract class AuthFacade {
   bool get isGuest;
-  String? get accountLabel; // email или имя
+  String? get accountLabel;
   Future<void> signOut();
   Future<void> linkWithApple();
   Future<void> linkWithGoogle();
 }
 
-/// По умолчанию — заглушка. Подмените на вашу реализацию.
 final authFacadeProvider = Provider<AuthFacade>((ref) => _NoopAuthFacade());
 
 class _NoopAuthFacade implements AuthFacade {
@@ -380,29 +254,19 @@ class _NoopAuthFacade implements AuthFacade {
   Future<void> signOut() async {}
 }
 
-/// -----------------------------
-/// SettingsScreen UI
-/// -----------------------------
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   static const routeName = '/settings';
-
-  // NEW: ключи должны совпадать с login_screen.dart
   static const String _kSessionJson = 'localStorage.session';
   static const String _kJustSignedOut = 'localStorage.justSignedOut';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Service screen audio: always home track.
     AudioManager.instance.playBgm(Bgm.home);
 
     final appState = ref.watch(appStateProvider);
-
-    // Жёсткое правило: Settings запрещён во время Quiz (Setting screen.md, AppStateRules.md)
     if (appState == AppState.quizActive || appState == AppState.results) {
-      // В идеале сюда вообще не попадать, т.к. ⚙️ не показывается,
-      // но на случай deep-link/бага — no-op + возврат.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (Navigator.of(context).canPop()) Navigator.of(context).pop();
       });
@@ -411,36 +275,87 @@ class SettingsScreen extends ConsumerWidget {
 
     final settingsAsync = ref.watch(settingsControllerProvider);
     final auth = ref.watch(authFacadeProvider);
+    final lang = settingsAsync.valueOrNull?.language ?? 'ru';
 
     return Scaffold(
-      appBar: const KumoAppBar(title: 'Настройки'),
-      body: settingsAsync.when(
-        data: (s) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          children: [
-            _sectionTitle(context, 'Звук'),
-            _soundCard(context, ref, s),
-            const SizedBox(height: 16),
-            _sectionTitle(context, 'Вибрация'),
-            _vibrationCard(context, ref, s),
-            const SizedBox(height: 16),
-            _sectionTitle(context, 'Язык'),
-            _languageCard(context, ref, s),
-            const SizedBox(height: 16),
-            _sectionTitle(context, 'Аккаунт'),
-            _accountCard(context, ref, auth),
-            const SizedBox(height: 16),
-            _sectionTitle(context, 'Система'),
-            _systemCard(context),
-          ],
-        ),
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text('Ошибка загрузки настроек: $e'),
+      backgroundColor: const Color(0xFF0E0F12),
+      extendBodyBehindAppBar: true,
+      appBar: KumoAppBar(
+        title: _t(lang, 'settings_title'),
+        onBack: () => Navigator.of(context).maybePop(),
+      ),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: Image.asset(
+              'assets/bg/home/home.png',
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
           ),
-        ),
+          Positioned.fill(
+            child: Container(
+                color: const Color(0xFF111522).withValues(alpha: 0.58)),
+          ),
+          settingsAsync.when(
+            data: (s) {
+              final topInset =
+                  MediaQuery.of(context).padding.top + kToolbarHeight + 12;
+              return ListView(
+                padding: EdgeInsets.fromLTRB(16, topInset, 16, 24),
+                children: [
+                  _sectionTitle(context, _t(lang, 'sound')),
+                  _soundItem(
+                    context,
+                    title: _t(lang, 'sfx'),
+                    subtitle: _t(lang, 'sfx_hint'),
+                    enabled: s.sfxEnabled,
+                    volume: s.sfxVolume,
+                    onEnabledChanged: ref
+                        .read(settingsControllerProvider.notifier)
+                        .setSfxEnabled,
+                    onVolumeChanged: ref
+                        .read(settingsControllerProvider.notifier)
+                        .setSfxVolume,
+                  ),
+                  const SizedBox(height: 10),
+                  _soundItem(
+                    context,
+                    title: _t(lang, 'music'),
+                    subtitle: _t(lang, 'music_hint'),
+                    enabled: s.musicEnabled,
+                    volume: s.musicVolume,
+                    onEnabledChanged: ref
+                        .read(settingsControllerProvider.notifier)
+                        .setMusicEnabled,
+                    onVolumeChanged: ref
+                        .read(settingsControllerProvider.notifier)
+                        .setMusicVolume,
+                  ),
+                  const SizedBox(height: 16),
+                  _sectionTitle(context, _t(lang, 'language')),
+                  _languageCard(context, ref, s, lang),
+                  const SizedBox(height: 16),
+                  _sectionTitle(context, _t(lang, 'account')),
+                  _accountCard(context, auth, lang),
+                  const SizedBox(height: 16),
+                  _sectionTitle(context, _t(lang, 'system')),
+                  _systemCard(context, lang),
+                ],
+              );
+            },
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (e, _) => Center(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  '${_t(lang, 'settings_error')}: $e',
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -450,54 +365,56 @@ class SettingsScreen extends ConsumerWidget {
       padding: const EdgeInsets.only(bottom: 8),
       child: Text(
         title,
-        style: Theme.of(context).textTheme.titleMedium,
+        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: Colors.white,
+              fontWeight: FontWeight.w900,
+            ),
       ),
     );
   }
 
-  Widget _soundCard(BuildContext context, WidgetRef ref, AppSettings s) {
-    final ctrl = ref.read(settingsControllerProvider.notifier);
-
+  Widget _soundItem(
+    BuildContext context, {
+    required String title,
+    required String subtitle,
+    required bool enabled,
+    required double volume,
+    required ValueChanged<bool> onEnabledChanged,
+    required ValueChanged<double> onVolumeChanged,
+  }) {
     return Card(
+      color: const Color(0xFF0F1320),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
         child: Column(
           children: [
-            // SFX
             Row(
               children: [
-                const Expanded(child: Text('Эффекты')),
-                Switch(
-                  value: s.sfxEnabled,
-                  onChanged: (v) => ctrl.setSfxEnabled(v),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 2),
+                      Text(subtitle,
+                          style: const TextStyle(
+                              color: Colors.white54,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12)),
+                    ],
+                  ),
                 ),
+                Switch(value: enabled, onChanged: onEnabledChanged),
               ],
             ),
             Opacity(
-              opacity: s.sfxEnabled ? 1 : 0.4,
+              opacity: enabled ? 1 : 0.4,
               child: Slider(
-                value: s.sfxVolume,
-                onChanged: s.sfxEnabled ? (v) => ctrl.setSfxVolume(v) : null,
-              ),
-            ),
-            const Divider(),
-
-            // Music/BGM
-            Row(
-              children: [
-                const Expanded(child: Text('Музыка')),
-                Switch(
-                  value: s.musicEnabled,
-                  onChanged: (v) => ctrl.setMusicEnabled(v),
-                ),
-              ],
-            ),
-            Opacity(
-              opacity: s.musicEnabled ? 1 : 0.4,
-              child: Slider(
-                value: s.musicVolume,
-                onChanged:
-                    s.musicEnabled ? (v) => ctrl.setMusicVolume(v) : null,
+                value: volume,
+                onChanged: enabled ? onVolumeChanged : null,
               ),
             ),
           ],
@@ -506,45 +423,26 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _vibrationCard(BuildContext context, WidgetRef ref, AppSettings s) {
+  Widget _languageCard(
+      BuildContext context, WidgetRef ref, AppSettings s, String lang) {
     final ctrl = ref.read(settingsControllerProvider.notifier);
-
     return Card(
-      child: ListTile(
-        title: const Text('Вибрация'),
-        trailing: Switch(
-          value: s.vibrationEnabled,
-          onChanged: (v) => ctrl.setVibrationEnabled(v),
-        ),
-      ),
-    );
-  }
-
-  Widget _languageCard(BuildContext context, WidgetRef ref, AppSettings s) {
-    final ctrl = ref.read(settingsControllerProvider.notifier);
-
-    return Card(
+      color: const Color(0xFF0F1320),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        child: Column(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 10,
           children: [
-            RadioListTile<String>(
-              contentPadding: EdgeInsets.zero,
-              value: 'ru',
-              groupValue: s.language,
-              onChanged: (v) {
-                if (v != null) ctrl.setLanguage(v);
-              },
-              title: const Text('Русский'),
+            ChoiceChip(
+              label: Text(_t(lang, 'ru')),
+              selected: s.language == 'ru',
+              onSelected: (_) => ctrl.setLanguage('ru'),
             ),
-            RadioListTile<String>(
-              contentPadding: EdgeInsets.zero,
-              value: 'en',
-              groupValue: s.language,
-              onChanged: (v) {
-                if (v != null) ctrl.setLanguage(v);
-              },
-              title: const Text('Английский'),
+            ChoiceChip(
+              label: Text(_t(lang, 'en')),
+              selected: s.language == 'en',
+              onSelected: (_) => ctrl.setLanguage('en'),
             ),
           ],
         ),
@@ -552,107 +450,92 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _accountCard(BuildContext context, WidgetRef ref, AuthFacade auth) {
+  Widget _accountCard(BuildContext context, AuthFacade auth, String lang) {
     return Card(
+      color: const Color(0xFF0F1320),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Text(
+                auth.isGuest
+                    ? _t(lang, 'guest')
+                    : (auth.accountLabel ?? _t(lang, 'account')),
+                style: const TextStyle(color: Colors.white70)),
+            const SizedBox(height: 8),
             if (auth.isGuest) ...[
-              const Text('Гость'),
-              const SizedBox(height: 8),
               ElevatedButton(
                 onPressed: () => auth.linkWithApple(),
-                child: const Text('Привязать Apple'),
+                child: Text(_t(lang, 'link_apple')),
               ),
               const SizedBox(height: 8),
               ElevatedButton(
                 onPressed: () => auth.linkWithGoogle(),
-                child: const Text('Привязать Google'),
+                child: Text(_t(lang, 'link_google')),
               ),
               const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: () async {
-                  final ok =
-                      await _confirm(context, 'Выйти из гостевого режима?');
-                  if (!ok) return;
-
-                  // NEW: гарантированная очистка local session + флаг для LoginScreen
-                  final prefs = await SharedPreferences.getInstance();
-                  await prefs.remove(_kSessionJson);
-                  await prefs.setBool(_kJustSignedOut, true);
-
-                  await auth.signOut();
-
-                  if (context.mounted) {
-                    Navigator.of(context).pushNamedAndRemoveUntil(
-                      '/login',
-                      (r) => false,
-                      arguments: const {'skipAutoLogin': true},
-                    );
-                  }
-                },
-                child: const Text('Выйти'),
-              ),
-            ] else ...[
-              Text(auth.accountLabel ?? 'Аккаунт'),
-              const SizedBox(height: 8),
-              OutlinedButton(
-                onPressed: () async {
-                  final ok = await _confirm(context, 'Выйти из аккаунта?');
-                  if (!ok) return;
-
-                  // NEW: гарантированная очистка local session + флаг для LoginScreen
-                  final prefs = await SharedPreferences.getInstance();
-                  await prefs.remove(_kSessionJson);
-                  await prefs.setBool(_kJustSignedOut, true);
-
-                  await auth.signOut();
-
-                  if (context.mounted) {
-                    Navigator.of(context).pushNamedAndRemoveUntil(
-                      '/login',
-                      (r) => false,
-                      arguments: const {'skipAutoLogin': true},
-                    );
-                  }
-                },
-                child: const Text('Выйти'),
-              ),
             ],
+            OutlinedButton(
+              onPressed: () async {
+                final ok = await _confirm(
+                  context,
+                  auth.isGuest
+                      ? _t(lang, 'sign_out_guest_confirm')
+                      : _t(lang, 'sign_out_confirm'),
+                  lang,
+                );
+                if (!ok) return;
+
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.remove(_kSessionJson);
+                await prefs.setBool(_kJustSignedOut, true);
+                await auth.signOut();
+
+                if (context.mounted) {
+                  Navigator.of(context).pushNamedAndRemoveUntil(
+                    '/login',
+                    (r) => false,
+                    arguments: const {'skipAutoLogin': true},
+                  );
+                }
+              },
+              child: Text(_t(lang, 'sign_out')),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _systemCard(BuildContext context) {
+  Widget _systemCard(BuildContext context, String lang) {
     return Card(
+      color: const Color(0xFF0F1320),
       child: Column(
         children: [
-          const ListTile(
-            title: Text('Версия приложения'),
-            subtitle: Text('v1.0.0'),
+          ListTile(
+            title: Text(_t(lang, 'app_version'),
+                style: const TextStyle(color: Colors.white)),
+            subtitle:
+                const Text('v1.0.0', style: TextStyle(color: Colors.white70)),
           ),
           const Divider(height: 1),
-          // FIX #8: Restore purchases button (App Store guideline)
           ListTile(
-            leading: const Icon(Icons.restore),
-            title: const Text('Восстановить покупки'),
+            leading: const Icon(Icons.restore, color: Colors.white70),
+            title: Text(_t(lang, 'restore_purchases'),
+                style: const TextStyle(color: Colors.white)),
             onTap: () async {
               try {
                 await IapManager.instance.restorePurchases();
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Покупки восстановлены')),
+                    SnackBar(content: Text(_t(lang, 'restore_success'))),
                   );
                 }
               } catch (e) {
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text('Не удалось восстановить покупки: $e')),
+                    SnackBar(content: Text('${_t(lang, 'restore_fail')}: $e')),
                   );
                 }
               }
@@ -663,22 +546,85 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  Future<bool> _confirm(BuildContext context, String text) async {
+  Future<bool> _confirm(BuildContext context, String text, String lang) async {
     final res = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Подтверждение'),
+        title: Text(_t(lang, 'confirm')),
         content: Text(text),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Отмена')),
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(_t(lang, 'cancel')),
+          ),
           ElevatedButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('ОК')),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(_t(lang, 'ok')),
+          ),
         ],
       ),
     );
     return res ?? false;
   }
+
+  String _t(String lang, String key) {
+    return _l10n[lang]?[key] ?? _l10n['ru']![key] ?? key;
+  }
 }
+
+const Map<String, Map<String, String>> _l10n = {
+  'ru': {
+    'settings_title': 'Настройки',
+    'sound': 'Звук',
+    'sfx': 'Эффекты',
+    'sfx_hint': 'Клики, ответы, уведомления',
+    'music': 'Музыка',
+    'music_hint': 'Фоновая музыка экранов',
+    'language': 'Язык',
+    'ru': 'Русский',
+    'en': 'English',
+    'account': 'Аккаунт',
+    'guest': 'Гость',
+    'link_apple': 'Привязать Apple',
+    'link_google': 'Привязать Google',
+    'sign_out': 'Выйти',
+    'system': 'Система',
+    'app_version': 'Версия приложения',
+    'restore_purchases': 'Восстановить покупки',
+    'restore_success': 'Покупки восстановлены',
+    'restore_fail': 'Не удалось восстановить покупки',
+    'confirm': 'Подтверждение',
+    'cancel': 'Отмена',
+    'ok': 'ОК',
+    'sign_out_guest_confirm': 'Выйти из гостевого режима?',
+    'sign_out_confirm': 'Выйти из аккаунта?',
+    'settings_error': 'Ошибка загрузки настроек',
+  },
+  'en': {
+    'settings_title': 'Settings',
+    'sound': 'Sound',
+    'sfx': 'Effects',
+    'sfx_hint': 'Clicks, answers, notifications',
+    'music': 'Music',
+    'music_hint': 'Background music on screens',
+    'language': 'Language',
+    'ru': 'Russian',
+    'en': 'English',
+    'account': 'Account',
+    'guest': 'Guest',
+    'link_apple': 'Link Apple',
+    'link_google': 'Link Google',
+    'sign_out': 'Sign out',
+    'system': 'System',
+    'app_version': 'App version',
+    'restore_purchases': 'Restore purchases',
+    'restore_success': 'Purchases restored',
+    'restore_fail': 'Failed to restore purchases',
+    'confirm': 'Confirm',
+    'cancel': 'Cancel',
+    'ok': 'OK',
+    'sign_out_guest_confirm': 'Sign out of guest mode?',
+    'sign_out_confirm': 'Sign out of account?',
+    'settings_error': 'Failed to load settings',
+  },
+};

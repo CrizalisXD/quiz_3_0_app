@@ -6,6 +6,7 @@ import 'core/content_validator.dart';
 import 'core/iap/iap_manager.dart';
 import 'core/migrations/local_profile_migrations.dart';
 import 'core/quiz/quiz_session_store.dart';
+import 'features/settings/settings_screen.dart';
 import 'screens/login_screen.dart';
 
 Future<void> main() async {
@@ -13,6 +14,7 @@ Future<void> main() async {
   await LocalProfileMigrations.run();
   // Local-Only crash policy: unfinished quiz session is lost on relaunch.
   await QuizSessionStore.instance.clearActiveSession();
+  await bootstrapAppSettings();
 
   FlutterError.onError = (details) {
     FlutterError.presentError(details);

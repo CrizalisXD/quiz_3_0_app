@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart'; // ADD
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quiz_3_0_app/validation/asset_validation.dart'; // ADD
@@ -951,128 +952,138 @@ class QuizApp extends StatelessWidget {
   }
 
   Widget _buildApp() {
-    return MaterialApp(
-      builder: (context, child) {
-        return Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: (_) => AudioManager.instance.playUiTap(),
-          child: child ?? const SizedBox.shrink(),
-        );
-      },
-      navigatorObservers: <NavigatorObserver>[
-        home.routeObserver,
-      ],
-      // FIX: use `home` instead of `initialRoute` to avoid
-      // _WidgetsAppState._onGenerateRoute null-check crash on '/'.
-      home: const LoginScreen(),
-      onGenerateRoute: (settings) {
-        final name = settings.name;
+    return ValueListenableBuilder<Locale>(
+      valueListenable: appLocaleNotifier,
+      builder: (context, locale, _) => MaterialApp(
+        locale: locale,
+        supportedLocales: const [Locale('ru'), Locale('en')],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        builder: (context, child) {
+          return Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) => AudioManager.instance.playUiTap(),
+            child: child ?? const SizedBox.shrink(),
+          );
+        },
+        navigatorObservers: <NavigatorObserver>[
+          home.routeObserver,
+        ],
+        // FIX: use `home` instead of `initialRoute` to avoid
+        // _WidgetsAppState._onGenerateRoute null-check crash on '/'.
+        home: const LoginScreen(),
+        onGenerateRoute: (settings) {
+          final name = settings.name;
 
-        switch (name) {
-          case AppRoutes.login:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) => const LoginScreen(),
-            );
+          switch (name) {
+            case AppRoutes.login:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) => const LoginScreen(),
+              );
 
-          case AppRoutes.register:
-            final initialEmail = settings.arguments as String?;
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) =>
-                  reg.RegistrationScreen(initialEmail: initialEmail),
-            );
+            case AppRoutes.register:
+              final initialEmail = settings.arguments as String?;
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) =>
+                    reg.RegistrationScreen(initialEmail: initialEmail),
+              );
 
-          case AppRoutes.createCharacter:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) => const cc.CreateCharacterScreen(),
-            );
+            case AppRoutes.createCharacter:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) => const cc.CreateCharacterScreen(),
+              );
 
-          case AppRoutes.home:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) => home.HomeScreen(deps: HomeDepsImpl()),
-            );
+            case AppRoutes.home:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) => home.HomeScreen(deps: HomeDepsImpl()),
+              );
 
-          case AppRoutes.settings:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) => const SettingsScreen(),
-            );
+            case AppRoutes.settings:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) => const SettingsScreen(),
+              );
 
-          case AppRoutes.shop:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) => const ShopScreen(),
-            );
+            case AppRoutes.shop:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) => const ShopScreen(),
+              );
 
-          case AppRoutes.achievements:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) =>
-                  const AchievementsScreen(), // FIX: was _StubScreen
-            );
+            case AppRoutes.achievements:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) =>
+                    const AchievementsScreen(), // FIX: was _StubScreen
+              );
 
-          case AppRoutes.profile:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (ctx) => prof.ProfileScreen(
-                deps: ProfileDepsImpl(
-                  readAppState: () =>
-                      ProviderScope.containerOf(ctx, listen: false)
-                          .read(appst.appStateProvider),
+            case AppRoutes.profile:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (ctx) => prof.ProfileScreen(
+                  deps: ProfileDepsImpl(
+                    readAppState: () =>
+                        ProviderScope.containerOf(ctx, listen: false)
+                            .read(appst.appStateProvider),
+                  ),
                 ),
-              ),
-            );
+              );
 
-          case AppRoutes.roleSkillTree:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) => const RoleSkillTreeScreen(),
-            );
+            case AppRoutes.roleSkillTree:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) => const RoleSkillTreeScreen(),
+              );
 
-          case AppRoutes.countryStats:
-            final countryId = settings.arguments as String? ?? 'japan';
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) => CountryStatsScreen(countryId: countryId),
-            );
+            case AppRoutes.countryStats:
+              final countryId = settings.arguments as String? ?? 'japan';
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) => CountryStatsScreen(countryId: countryId),
+              );
 
-          case AppRoutes.collections:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) => const _StubScreen(title: 'Collections'),
-            );
+            case AppRoutes.collections:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) => const _StubScreen(title: 'Collections'),
+              );
 
-          case AppRoutes.city:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) => const CityScreen(),
-            );
+            case AppRoutes.city:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) => const CityScreen(),
+              );
 
-          case LevelScreen.routeName:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) => const LevelScreen(),
-            );
+            case LevelScreen.routeName:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) => const LevelScreen(),
+              );
 
-          case QuizScreen.routeName:
-            return _routeWithGuard(
-              settings: settings,
-              builder: (_) => const QuizScreen(),
-            );
+            case QuizScreen.routeName:
+              return _routeWithGuard(
+                settings: settings,
+                builder: (_) => const QuizScreen(),
+              );
 
-          default:
-            return MaterialPageRoute(
-              settings: settings,
-              builder: (_) => _StubScreen(title: 'Not Found', subtitle: name),
-            );
-        }
-      },
-      onUnknownRoute: (settings) => MaterialPageRoute(
-        builder: (_) =>
-            _StubScreen(title: 'Unknown route', subtitle: settings.name),
+            default:
+              return MaterialPageRoute(
+                settings: settings,
+                builder: (_) => _StubScreen(title: 'Not Found', subtitle: name),
+              );
+          }
+        },
+        onUnknownRoute: (settings) => MaterialPageRoute(
+          builder: (_) =>
+              _StubScreen(title: 'Unknown route', subtitle: settings.name),
+        ),
       ),
     );
   }

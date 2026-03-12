@@ -14,11 +14,14 @@ class AudioManager {
   static final AudioManager instance = AudioManager._();
 
   AudioPlayer? _bgmPlayer;
-  bool _muted = false;
+  bool _masterMuted = false;
+  bool _bgmMuted = false;
   bool _sfxMuted = false;
   double _bgmVolume = 0.5;
   double _sfxVolume = 0.7;
   String? _currentBgmKey;
+  String? _lastRequestedBgmKey;
+  int _bgmRequestId = 0;
   final Set<String> _bgmMissingLogged = <String>{};
   final Set<String> _sfxMissingLogged = <String>{};
   int _lastUiTapMs = 0;
@@ -48,10 +51,13 @@ class AudioManager {
   /// File expected at `assets/audio/bgm/<key>.mp3`.
   /// If the same key is already playing, does nothing.
   Future<void> playBgm(String key) async {
-    if (_muted) return;
+    final requestId = ++_bgmRequestId;
+    _lastRequestedBgmKey = key;
+    if (_masterMuted || _bgmMuted) return;
     if (_currentBgmKey == key && _bgmPlayer != null) return;
 
     await stopBgm();
+    if (requestId != _bgmRequestId || _masterMuted || _bgmMuted) return;
 
     final fileKey = _bgmAliases[key] ?? key;
     try {
@@ -59,6 +65,11 @@ class AudioManager {
       player.setReleaseMode(ReleaseMode.loop);
       await player.setVolume(_bgmVolume);
       await player.play(AssetSource('audio/bgm/$fileKey.mp3'));
+      if (requestId != _bgmRequestId || _masterMuted || _bgmMuted) {
+        await player.stop();
+        await player.dispose();
+        return;
+      }
       _bgmPlayer = player;
       _currentBgmKey = key;
     } catch (e) {
@@ -70,6 +81,11 @@ class AudioManager {
             fallback.setReleaseMode(ReleaseMode.loop);
             await fallback.setVolume(_bgmVolume);
             await fallback.play(AssetSource('audio/bgm/home.mp3'));
+            if (requestId != _bgmRequestId || _masterMuted || _bgmMuted) {
+              await fallback.stop();
+              await fallback.dispose();
+              return;
+            }
             _bgmPlayer = fallback;
             _currentBgmKey = key;
             if (_bgmMissingLogged.add(fileKey)) {
@@ -105,7 +121,7 @@ class AudioManager {
   }
 
   Future<void> resumeBgm() async {
-    if (_muted) return;
+    if (_masterMuted || _bgmMuted) return;
     try {
       await _bgmPlayer?.resume();
     } catch (_) {}
@@ -116,7 +132,7 @@ class AudioManager {
   /// Play a one-shot sound effect.
   /// File expected at `assets/audio/sfx/<key>.mp3`.
   Future<void> playSfx(String key) async {
-    if (_sfxMuted || _muted) return;
+    if (_masterMuted || _sfxMuted) return;
     final fileKey = _sfxAliases[key] ?? key;
     try {
       final player = AudioPlayer();
@@ -139,15 +155,35 @@ class AudioManager {
 
   // ------- Controls -------
 
-  bool get isMuted => _muted;
+  bool get isMuted => _masterMuted;
+  bool get isBgmMuted => _bgmMuted;
   bool get isSfxMuted => _sfxMuted;
   double get bgmVolume => _bgmVolume;
   double get sfxVolume => _sfxVolume;
 
   void setMuted(bool value) {
-    _muted = value;
-    if (_muted) {
+    if (_masterMuted == value) return;
+    _masterMuted = value;
+    if (_masterMuted) {
+      _bgmRequestId++;
       stopBgm();
+    } else if (_lastRequestedBgmKey != null &&
+        !_bgmMuted &&
+        _bgmPlayer == null) {
+      playBgm(_lastRequestedBgmKey!);
+    }
+  }
+
+  void setBgmMuted(bool value) {
+    if (_bgmMuted == value) return;
+    _bgmMuted = value;
+    if (_bgmMuted) {
+      _bgmRequestId++;
+      stopBgm();
+    } else if (!_masterMuted &&
+        _lastRequestedBgmKey != null &&
+        _bgmPlayer == null) {
+      playBgm(_lastRequestedBgmKey!);
     }
   }
 
@@ -169,7 +205,7 @@ class AudioManager {
   }
 
   /// Convenience: mute/unmute all audio
-  void toggleMute() => setMuted(!_muted);
+  void toggleMute() => setMuted(!_masterMuted);
 
   /// Dispose everything (call on app exit if needed)
   Future<void> dispose() async {
