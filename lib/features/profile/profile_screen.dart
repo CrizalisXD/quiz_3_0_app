@@ -384,31 +384,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final prefs = await SharedPreferences.getInstance();
     final countryPct = <String, double>{};
     for (final country in _countriesMvp) {
+      double? pct;
       final raw = prefs.getString('progress.${country.countryId}');
-      if (raw == null || raw.trim().isEmpty) continue;
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is! Map || decoded['cities'] is! Map) continue;
-        final cities = Map<String, dynamic>.from(decoded['cities'] as Map);
-        int stars = 0;
-        for (int i = 1; i <= GameConfig.citiesPerCountry; i++) {
-          final city = cities['city_$i'];
-          if (city is! Map || city['levels'] is! Map) continue;
-          final levels = Map<String, dynamic>.from(city['levels'] as Map);
-          for (int l = 1; l <= GameConfig.levelsPerCity; l++) {
-            final node = levels['$l'];
-            final best =
-                (node is Map) ? ((node['bestStars'] as num?)?.toInt() ?? 0) : 0;
-            stars += best;
+      if (raw != null && raw.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            pct = _countryPctFromLegacyProgress(decoded);
           }
+        } catch (_) {
+          // ignore broken payload
         }
-        final maxStars = GameConfig.citiesPerCountry *
-            GameConfig.levelsPerCity *
-            GameConfig.maxStarsPerLevel;
-        countryPct[country.countryId] =
-            ((stars / maxStars) * 100).clamp(0.0, 100.0);
-      } catch (_) {
-        // ignore broken payload
+      }
+      pct ??= _countryPctFromSnapshot(
+        snapshot: snap,
+        countryId: country.countryId,
+        cityIds: country.cityIds,
+      );
+      if (pct != null) {
+        countryPct[country.countryId] = pct;
       }
     }
     if (!mounted) return;
@@ -417,6 +411,68 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _sessionRoot = sess;
       _countryPct = countryPct;
     });
+  }
+
+  double _countryPctFromLegacyProgress(Map decoded) {
+    if (decoded['cities'] is! Map) return 0.0;
+    final cities = Map<String, dynamic>.from(decoded['cities'] as Map);
+    int stars = 0;
+    for (int i = 1; i <= GameConfig.citiesPerCountry; i++) {
+      final city = cities['city_$i'];
+      if (city is! Map || city['levels'] is! Map) continue;
+      final levels = Map<String, dynamic>.from(city['levels'] as Map);
+      for (int l = 1; l <= GameConfig.levelsPerCity; l++) {
+        final node = levels['$l'];
+        final best =
+            (node is Map) ? ((node['bestStars'] as num?)?.toInt() ?? 0) : 0;
+        stars += best;
+      }
+    }
+    final maxStars = GameConfig.citiesPerCountry *
+        GameConfig.levelsPerCity *
+        GameConfig.maxStarsPerLevel;
+    if (maxStars <= 0) return 0.0;
+    return ((stars / maxStars) * 100).clamp(0.0, 100.0);
+  }
+
+  double? _countryPctFromSnapshot({
+    required Map<String, dynamic> snapshot,
+    required String countryId,
+    required List<String> cityIds,
+  }) {
+    final progress = snapshot['progress'];
+    if (progress is! Map || progress['cities'] is! Map) return null;
+    final cities = Map<String, dynamic>.from(progress['cities'] as Map);
+
+    final candidateKeys = <String>{...cityIds};
+    // Legacy fallback: some older snapshots used shared city_1..city_5 ids.
+    if (countryId == 'japan') {
+      for (int i = 1; i <= GameConfig.citiesPerCountry; i++) {
+        candidateKeys.add('city_$i');
+      }
+    }
+
+    int stars = 0;
+    int seenCities = 0;
+    for (final cityKey in candidateKeys) {
+      final city = cities[cityKey];
+      if (city is! Map || city['levels'] is! Map) continue;
+      seenCities++;
+      final levels = Map<String, dynamic>.from(city['levels'] as Map);
+      for (int l = 1; l <= GameConfig.levelsPerCity; l++) {
+        final node = levels['$l'];
+        final best =
+            (node is Map) ? ((node['bestStars'] as num?)?.toInt() ?? 0) : 0;
+        stars += best.clamp(0, GameConfig.maxStarsPerLevel);
+      }
+    }
+    if (seenCities == 0) return null;
+
+    final maxStars = GameConfig.citiesPerCountry *
+        GameConfig.levelsPerCity *
+        GameConfig.maxStarsPerLevel;
+    if (maxStars <= 0) return 0.0;
+    return ((stars / maxStars) * 100).clamp(0.0, 100.0);
   }
 
   bool _isGuest(Map<String, dynamic> sessionRoot) {
@@ -627,7 +683,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final skillPoints = (activeRole['skillPoints'] as num?)?.toInt() ?? 0;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F6FA),
+      backgroundColor: const Color(0xFF0E0F12),
+      extendBodyBehindAppBar: true,
+      extendBody: true,
       appBar: KumoAppBar(
         title: 'Профиль',
         trailing: IconButton(
@@ -647,12 +705,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     .pushNamedAndRemoveUntil(AppRoutes.home, (r) => false);
                 return;
               case 1:
-                widget.deps.openAchievements(context);
+                Navigator.of(context).pushNamedAndRemoveUntil(
+                  AppRoutes.achievements,
+                  (r) => false,
+                );
                 return;
               case 2:
                 return;
               case 3:
-                Navigator.of(context).pushNamed(AppRoutes.shop);
+                Navigator.of(context).pushNamedAndRemoveUntil(
+                  AppRoutes.shop,
+                  (r) => false,
+                );
                 return;
             }
           },
@@ -668,355 +732,310 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           Positioned.fill(
-            child: Container(color: const Color(0xFF111522).withOpacity(0.48)),
+            child: Container(color: const Color(0xFF111522).withOpacity(0.58)),
           ),
-          SafeArea(
-            top: false,
-            child: CustomScrollView(
-              physics: const ClampingScrollPhysics(),
-              slivers: [
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 22),
-                  sliver: SliverList(
-                    delegate: SliverChildListDelegate(
-                      [
-                        // 1) Header identity
-                        _Card(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  _AvatarBig(
-                                      asset: avatarId != null
-                                          ? AvatarUtils.assetPath(
-                                              avatarId, roleId)
-                                          : null),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
+          Builder(
+            builder: (context) {
+              final topInset =
+                  MediaQuery.of(context).padding.top + kToolbarHeight + 12;
+              return CustomScrollView(
+                physics: const ClampingScrollPhysics(),
+                slivers: [
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(16, topInset, 16, 22),
+                    sliver: SliverList(
+                      delegate: SliverChildListDelegate(
+                        [
+                          // 1) Header identity
+                          _LevelTotem(
+                            avatarAsset: avatarId != null
+                                ? AvatarUtils.assetPath(avatarId, roleId)
+                                : null,
+                            level: playerLevel,
+                            rank: rank,
+                            xpInLevel: xpInLevelVal,
+                            xpToNext: xpToNextVal,
+                            progress: xpProgress,
+                            playerName: name,
+                            accountLine: isGuest
+                                ? 'Гость${guestId != null ? ' • $guestId' : ''}'
+                                : 'Аккаунт',
+                          ),
+
+                          const SizedBox(height: 12),
+
+                          // 2) Resources (informational only)
+                          _Card(
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _ResPill(
+                                    asset: 'assets/ui/icons/gold.png',
+                                    value: '$gold',
+                                    label: 'Gold'),
+                                _ResPill(
+                                    asset: 'assets/ui/icons/diamond.png',
+                                    value: '$gems',
+                                    label: 'Gems'),
+                                _ResPill(
+                                    asset: 'assets/ui/icons/energy.png',
+                                    value: '$energyCur/$energyMax',
+                                    label: 'Energy'),
+                              ],
+                            ),
+                          ),
+
+                          const SizedBox(height: 12),
+
+                          // 3) “Как я играю”
+                          _SectionTitle('Как я играю'),
+                          const SizedBox(height: 8),
+                          _Card(
+                            child: Column(
+                              children: [
+                                _StatRow(
+                                    label: 'Всего сыграно уровней',
+                                    value: '${aggr.totalPlays}'),
+                                _StatRow(
+                                  label: 'Средний % правильных',
+                                  value: aggr.totalPlays == 0
+                                      ? '—'
+                                      : '${aggr.avgCorrectPctApprox.toStringAsFixed(0)}%',
+                                  hint: null,
+                                ),
+                                _StatRow(
+                                  label: 'Лучшая серия без ошибок',
+                                  value: aggr.bestMistakeFreeSeries == 0
+                                      ? '—'
+                                      : '${aggr.bestMistakeFreeSeries}',
+                                  hint: null,
+                                ),
+                                _StatRow(
+                                  label: 'Среднее время ответа',
+                                  value: aggr.totalPlays == 0
+                                      ? '—'
+                                      : '${aggr.avgAnswerSecApprox.toStringAsFixed(1)}s',
+                                  hint: null,
+                                ),
+                                _StatRow(
+                                    label: 'Идеальных уровней (3★)',
+                                    value: '${aggr.perfectLevels}'),
+                              ],
+                            ),
+                          ),
+
+                          const SizedBox(height: 12),
+
+                          // 4) “Моя роль”
+                          _SectionTitle('Моя роль'),
+                          const SizedBox(height: 8),
+                          _Card(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Image.asset(
+                                      _roleIconAsset(activeRoleId),
+                                      width: 34,
+                                      height: 34,
+                                      errorBuilder: (_, __, ___) => const Icon(
+                                          Icons.auto_awesome,
+                                          color: Colors.white70,
+                                          size: 26),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            _roleTitle(activeRoleId),
                                             style: const TextStyle(
                                                 color: Colors.white,
-                                                fontWeight: FontWeight.w900,
-                                                fontSize: 24)),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          isGuest
-                                              ? 'Гость${guestId != null ? ' • $guestId' : ''}'
-                                              : 'Аккаунт',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                              color: Colors.white70,
-                                              fontWeight: FontWeight.w700),
-                                        ),
-                                      ],
+                                                fontWeight: FontWeight.w900),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            _roleOneLineDesc(activeRoleId),
+                                            style: const TextStyle(
+                                                color: Colors.white70,
+                                                fontWeight: FontWeight.w600),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              _LevelTotem(
-                                avatarAsset: avatarId != null
-                                    ? AvatarUtils.assetPath(avatarId, roleId)
-                                    : null,
-                                level: playerLevel,
-                                rank: rank,
-                                xpInLevel: xpInLevelVal,
-                                xpToNext: xpToNextVal,
-                              ),
-                              const SizedBox(height: 6),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(12),
-                                child: LinearProgressIndicator(
-                                  value: xpProgress,
-                                  minHeight: 8,
-                                  backgroundColor: Colors.white12,
-                                  valueColor:
-                                      const AlwaysStoppedAnimation<Color>(
-                                          Color(0xFF9BD4FF)),
+                                    _PillText(text: 'Role Lv $roleLevel'),
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        // 2) Resources (informational only)
-                        _Card(
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              _ResPill(
-                                  asset: 'assets/ui/icons/gold.png',
-                                  value: '$gold',
-                                  label: 'Gold'),
-                              _ResPill(
-                                  asset: 'assets/ui/icons/diamond.png',
-                                  value: '$gems',
-                                  label: 'Gems'),
-                              _ResPill(
-                                  asset: 'assets/ui/icons/energy.png',
-                                  value: '$energyCur/$energyMax',
-                                  label: 'Energy'),
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        // 3) “Как я играю”
-                        _SectionTitle('Как я играю'),
-                        const SizedBox(height: 8),
-                        _Card(
-                          child: Column(
-                            children: [
-                              _StatRow(
-                                  label: 'Всего сыграно уровней',
-                                  value: '${aggr.totalPlays}'),
-                              _StatRow(
-                                label: 'Средний % правильных',
-                                value: aggr.totalPlays == 0
-                                    ? '—'
-                                    : '${aggr.avgCorrectPctApprox.toStringAsFixed(0)}%',
-                                hint: null,
-                              ),
-                              _StatRow(
-                                label: 'Лучшая серия без ошибок',
-                                value: aggr.bestMistakeFreeSeries == 0
-                                    ? '—'
-                                    : '${aggr.bestMistakeFreeSeries}',
-                                hint: null,
-                              ),
-                              _StatRow(
-                                label: 'Среднее время ответа',
-                                value: aggr.totalPlays == 0
-                                    ? '—'
-                                    : '${aggr.avgAnswerSecApprox.toStringAsFixed(1)}s',
-                                hint: null,
-                              ),
-                              _StatRow(
-                                  label: 'Идеальных уровней (3★)',
-                                  value: '${aggr.perfectLevels}'),
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        // 4) “Моя роль”
-                        _SectionTitle('Моя роль'),
-                        const SizedBox(height: 8),
-                        _Card(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Image.asset(
-                                    _roleIconAsset(activeRoleId),
-                                    width: 34,
-                                    height: 34,
-                                    errorBuilder: (_, __, ___) => const Icon(
-                                        Icons.auto_awesome,
-                                        color: Colors.white70,
-                                        size: 26),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          _roleTitle(activeRoleId),
-                                          style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w900),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          _roleOneLineDesc(activeRoleId),
-                                          style: const TextStyle(
-                                              color: Colors.white70,
-                                              fontWeight: FontWeight.w600),
-                                        ),
-                                      ],
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    _PillText(
+                                        text: 'Очки навыков: $skillPoints'),
+                                    const Spacer(),
+                                    _PrimarySmallButton(
+                                      text: 'Навыки роли',
+                                      onTap: () {
+                                        // Role skill tree screen.md: запрещён во время Quiz
+                                        if (widget.deps.appState ==
+                                                AppState.quizActive ||
+                                            widget.deps.appState ==
+                                                AppState.results) {
+                                          _snack(context,
+                                              'Недоступно во время квиза');
+                                          return;
+                                        }
+                                        widget.deps.openRoleSkillTree(context);
+                                      },
                                     ),
-                                  ),
-                                  _PillText(text: 'Role Lv $roleLevel'),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  _PillText(text: 'Очки навыков: $skillPoints'),
-                                  const Spacer(),
-                                  _PrimarySmallButton(
-                                    text: 'Навыки роли',
-                                    onTap: () {
-                                      // Role skill tree screen.md: запрещён во время Quiz
-                                      if (widget.deps.appState ==
-                                              AppState.quizActive ||
-                                          widget.deps.appState ==
-                                              AppState.results) {
-                                        _snack(context,
-                                            'Недоступно во время квиза');
-                                        return;
-                                      }
-                                      widget.deps.openRoleSkillTree(context);
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ],
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
 
-                        const SizedBox(height: 12),
+                          const SizedBox(height: 12),
 
-                        // 5) Прогресс по странам (облегчённый)
-                        _SectionTitle('Прогресс по странам'),
-                        const SizedBox(height: 8),
-                        _Card(
-                          child: Column(
-                            children: _countriesMvp.map((c) {
-                              final pct = _countryPct[c.countryId] ?? 0.0;
+                          // 5) Прогресс по странам (облегчённый)
+                          _SectionTitle('Прогресс по странам'),
+                          const SizedBox(height: 8),
+                          _Card(
+                            child: Column(
+                              children: _countriesMvp.map((c) {
+                                final pct = _countryPct[c.countryId] ?? 0.0;
 
-                              return _CountryRow(
-                                flagAsset: c.flagAsset,
-                                title: c.name,
-                                pct: pct,
-                                onTap: () => widget.deps.openCountryStats(
-                                    context,
-                                    countryId: c.countryId),
-                              );
-                            }).toList(),
+                                return _CountryRow(
+                                  flagAsset: c.flagAsset,
+                                  title: c.name,
+                                  pct: pct,
+                                  onTap: () => widget.deps.openCountryStats(
+                                      context,
+                                      countryId: c.countryId),
+                                );
+                              }).toList(),
+                            ),
                           ),
-                        ),
 
-                        const SizedBox(height: 12),
+                          const SizedBox(height: 12),
 
-                        // 6) Коллекции (мета)
-                        _SectionTitle('Коллекции'),
-                        const SizedBox(height: 8),
-                        _Card(
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: const [
-                                    Text('Карточек получено',
-                                        style: TextStyle(
-                                            color: Colors.white70,
-                                            fontWeight: FontWeight.w800)),
-                                    SizedBox(height: 4),
-                                    Text('—',
-                                        style: TextStyle(
+                          // 6) Коллекции (мета)
+                          _SectionTitle('Коллекции'),
+                          const SizedBox(height: 8),
+                          _Card(
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: const [
+                                      Text('Карточек получено',
+                                          style: TextStyle(
+                                              color: Colors.white70,
+                                              fontWeight: FontWeight.w800)),
+                                      SizedBox(height: 4),
+                                      Text('—',
+                                          style: TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w900,
+                                              fontSize: 18)),
+                                      SizedBox(height: 2),
+                                      Text(
+                                          'данные появятся после добавления коллекций',
+                                          style: TextStyle(
+                                              color: Colors.white54,
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 12)),
+                                    ],
+                                  ),
+                                ),
+                                _SecondarySmallButton(
+                                  text: 'Показать всё',
+                                  onTap: () =>
+                                      widget.deps.openCollections(context),
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          const SizedBox(height: 12),
+
+                          // 7) Достижения (только строка)
+                          _SectionTitle('Достижения'),
+                          const SizedBox(height: 8),
+                          _Card(
+                            child: InkWell(
+                              onTap: () =>
+                                  widget.deps.openAchievements(context),
+                              borderRadius: BorderRadius.circular(22),
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 10),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.emoji_events,
+                                        color: Colors.white70),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'Получено достижений: $achievementsCount',
+                                        style: const TextStyle(
                                             color: Colors.white,
-                                            fontWeight: FontWeight.w900,
-                                            fontSize: 18)),
-                                    SizedBox(height: 2),
-                                    Text(
-                                        'данные появятся после добавления коллекций',
-                                        style: TextStyle(
-                                            color: Colors.white54,
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 12)),
+                                            fontWeight: FontWeight.w900),
+                                      ),
+                                    ),
+                                    const SizedBox.shrink(),
                                   ],
                                 ),
                               ),
-                              _SecondarySmallButton(
-                                text: 'Показать всё',
-                                onTap: () =>
-                                    widget.deps.openCollections(context),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        // 7) Достижения (только строка)
-                        _SectionTitle('Достижения'),
-                        const SizedBox(height: 8),
-                        _Card(
-                          child: InkWell(
-                            onTap: () => widget.deps.openAchievements(context),
-                            borderRadius: BorderRadius.circular(22),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.emoji_events,
-                                      color: Colors.white70),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      'Получено достижений: $achievementsCount',
-                                      style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w900),
-                                    ),
-                                  ),
-                                  const SizedBox.shrink(),
-                                ],
-                              ),
                             ),
                           ),
-                        ),
 
-                        const SizedBox(height: 12),
+                          const SizedBox(height: 12),
 
-                        // 8) Тех. кнопки
-                        _SectionTitle('Отладка'),
-                        const SizedBox(height: 8),
-                        _Card(
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: _PrimarySmallButton(
-                                  text: 'Повысить уровень',
-                                  onTap: _levelUp,
+                          // 8) Тех. кнопки
+                          _SectionTitle('Отладка'),
+                          const SizedBox(height: 8),
+                          _Card(
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: _PrimarySmallButton(
+                                    text: 'Повысить уровень',
+                                    onTap: _levelUp,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: _SecondarySmallButton(
-                                  text: 'Сбросить прогресс',
-                                  onTap: _resetProgress,
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: _SecondarySmallButton(
+                                    text: 'Сбросить прогресс',
+                                    onTap: _resetProgress,
+                                  ),
                                 ),
-                              ),
+                              ],
+                            ),
+                          ),
+
+                          const SizedBox(height: 14),
+
+                          // 9) Footer (ID / версия)
+                          _Footer(
+                            lines: [
+                              if (isGuest && guestId != null)
+                                'Guest ID: $guestId',
+                              'Local profile: ${session['localProfileId'] ?? '—'}',
+                              'Client: 2.0 (MVP)',
                             ],
                           ),
-                        ),
-
-                        const SizedBox(height: 14),
-
-                        // 9) Footer (ID / версия)
-                        _Footer(
-                          lines: [
-                            if (isGuest && guestId != null)
-                              'Guest ID: $guestId',
-                            'Local profile: ${session['localProfileId'] ?? '—'}',
-                            'Client: 2.0 (MVP)',
-                          ],
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -1068,55 +1087,15 @@ class _SectionTitle extends StatelessWidget {
   }
 }
 
-class _AvatarBig extends StatelessWidget {
-  final String? asset;
-  const _AvatarBig({required this.asset});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 92,
-      height: 92,
-      decoration: const BoxDecoration(
-        shape: BoxShape.circle,
-        gradient:
-            LinearGradient(colors: [Color(0xFFB9A6FF), Color(0xFF7F5CFF)]),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(3),
-        child: ClipOval(
-          child: Container(
-            color: const Color(0xFF0F1320),
-            child: asset == null
-                ? const Center(
-                    child: Icon(Icons.person, color: Colors.white70, size: 40))
-                : Image.asset(
-                    asset!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) {
-                      assert(() {
-                        debugPrint('Missing avatar asset: $asset');
-                        return true;
-                      }());
-                      return const Center(
-                        child:
-                            Icon(Icons.person, color: Colors.white70, size: 40),
-                      );
-                    },
-                  ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _LevelTotem extends StatelessWidget {
   final String? avatarAsset;
   final int level;
   final String rank;
   final int xpInLevel;
   final int xpToNext;
+  final double progress;
+  final String playerName;
+  final String accountLine;
 
   const _LevelTotem({
     required this.avatarAsset,
@@ -1124,87 +1103,151 @@ class _LevelTotem extends StatelessWidget {
     required this.rank,
     required this.xpInLevel,
     required this.xpToNext,
+    required this.progress,
+    required this.playerName,
+    required this.accountLine,
   });
 
   @override
   Widget build(BuildContext context) {
+    final xpLabel = '$xpInLevel/$xpToNext';
     return Container(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(24),
         gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
           colors: [Color(0xFF1A2240), Color(0xFF11162B)],
         ),
         border: Border.all(color: const Color(0x40FFFFFF)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 54,
-            height: 54,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              color: Color(0xFF0C1020),
-            ),
-            child: ClipOval(
-              child: avatarAsset == null
-                  ? const Icon(Icons.person, color: Colors.white70)
-                  : Image.asset(
-                      avatarAsset!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) =>
-                          const Icon(Icons.person, color: Colors.white70),
-                    ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFD8E1EC),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    'Ур.$level',
-                    style: const TextStyle(
-                      color: Color(0xFF1F2538),
-                      fontWeight: FontWeight.w900,
-                      fontSize: 16,
-                    ),
-                  ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 62,
+                height: 62,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  color: const Color(0xFF0C1020),
+                  border:
+                      Border.all(color: const Color(0x66B9A6FF), width: 1.5),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  rank,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontWeight: FontWeight.w800,
-                  ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: avatarAsset == null
+                      ? const Icon(Icons.person, color: Colors.white70)
+                      : Image.asset(
+                          avatarAsset!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) =>
+                              const Icon(Icons.person, color: Colors.white70),
+                        ),
                 ),
-                const SizedBox(height: 4),
-                Row(
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.north, color: Color(0xFF9BD4FF), size: 15),
-                    const SizedBox(width: 4),
-                    Text(
-                      '$xpInLevel/$xpToNext',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD8E1EC),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            'Ур.$level',
+                            style: const TextStyle(
+                              color: Color(0xFF1F2538),
+                              fontWeight: FontWeight.w900,
+                              fontSize: 17,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          rank,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 18,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          playerName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 24,
+                          ),
+                        ),
                       ),
                     ),
                   ],
                 ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 12,
+                  backgroundColor: Colors.white12,
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    Color(0xFF9BD4FF),
+                  ),
+                ),
+                Text(
+                  xpLabel,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 15,
+                    shadows: [
+                      Shadow(
+                        color: Color(0xAA000000),
+                        blurRadius: 6,
+                        offset: Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                ),
               ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            accountLine,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white70,
+              fontWeight: FontWeight.w700,
+              fontSize: 16,
             ),
           ),
         ],

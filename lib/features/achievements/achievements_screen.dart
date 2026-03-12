@@ -150,10 +150,12 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
                   case 1:
                     break;
                   case 2:
-                    Navigator.of(context).pushReplacementNamed('/profile');
+                    Navigator.of(context)
+                        .pushNamedAndRemoveUntil('/profile', (r) => false);
                     break;
                   case 3:
-                    Navigator.of(context).pushReplacementNamed('/shop');
+                    Navigator.of(context)
+                        .pushNamedAndRemoveUntil('/shop', (r) => false);
                     break;
                 }
               },

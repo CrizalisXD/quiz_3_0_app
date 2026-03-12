@@ -8,6 +8,7 @@ import 'package:quiz_3_0_app/validation/asset_validation.dart'; // ADD
 
 import 'package:quiz_3_0_app/features/home/home_screen.dart' as home;
 import 'package:quiz_3_0_app/features/profile/profile_screen.dart' as prof;
+import 'package:quiz_3_0_app/features/profile/country_stats_screen.dart';
 import 'package:quiz_3_0_app/core/app_state.dart' as appst; // ADD: for AppState
 import 'package:quiz_3_0_app/features/profile/create_character_screen.dart'
     as cc;
@@ -1032,11 +1033,10 @@ class QuizApp extends StatelessWidget {
             );
 
           case AppRoutes.countryStats:
-            final countryId = settings.arguments as String?;
+            final countryId = settings.arguments as String? ?? 'japan';
             return _routeWithGuard(
               settings: settings,
-              builder: (_) =>
-                  _StubScreen(title: 'Country Stats', subtitle: countryId),
+              builder: (_) => CountryStatsScreen(countryId: countryId),
             );
 
           case AppRoutes.collections:

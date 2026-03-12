@@ -758,6 +758,8 @@ class _QuizScreenState extends ConsumerState<QuizScreen>
     required int levelIndex,
     required int correctCount,
     required int totalTimeMs,
+    required int attemptIndex,
+    required int finishedAtMs,
   }) {
     snap['progress'] ??= <String, dynamic>{};
     final progress = (snap['progress'] is Map)
@@ -785,14 +787,28 @@ class _QuizScreenState extends ConsumerState<QuizScreen>
     final prevBestStars = (prev['bestStars'] as num?)?.toInt() ?? 0;
     final prevBestCorrect = (prev['bestCorrect'] as num?)?.toInt() ?? 0;
     final prevBestTime = (prev['bestTimeMs'] as num?)?.toInt();
+    final nextBestStars = max(prevBestStars, _starsForCorrect(correctCount));
 
-    levels[lvlKey] = {
-      'bestStars': max(prevBestStars, _starsForCorrect(correctCount)),
+    final nextNode = <String, dynamic>{
+      'bestStars': nextBestStars,
       'bestCorrect': max(prevBestCorrect, correctCount),
       'bestTimeMs':
           (prevBestTime == null) ? totalTimeMs : min(prevBestTime, totalTimeMs),
       'plays': ((prev['plays'] as num?)?.toInt() ?? 0),
+      'lastPlayedAt': finishedAtMs,
     };
+    final prevFirstClearAttempt =
+        (prev['firstClearAttemptIndex'] as num?)?.toInt();
+    if (prevFirstClearAttempt != null) {
+      nextNode['firstClearAttemptIndex'] = prevFirstClearAttempt;
+    } else if (prevBestStars == 0 && nextBestStars > 0) {
+      nextNode['firstClearAttemptIndex'] = attemptIndex;
+      nextNode['firstClearAt'] = finishedAtMs;
+    } else if (prev['firstClearAt'] != null) {
+      nextNode['firstClearAt'] = prev['firstClearAt'];
+    }
+
+    levels[lvlKey] = nextNode;
 
     // Recompute completionPct
     int sumStars = 0;
@@ -808,6 +824,7 @@ class _QuizScreenState extends ConsumerState<QuizScreen>
         : ((sumStars / maxStars) * 100.0).floor().clamp(0, 99);
 
     city['levels'] = levels;
+    city['lastPlayedAt'] = finishedAtMs;
     cities[cityId] = city;
     progress['cities'] = cities;
     snap['progress'] = progress;
@@ -819,6 +836,8 @@ class _QuizScreenState extends ConsumerState<QuizScreen>
     required int levelIndex,
     required int correctCount,
     required int totalTimeMs,
+    required int attemptIndex,
+    required int finishedAtMs,
   }) async {
     final p = await SharedPreferences.getInstance();
     final key = 'progress.$countryId';
@@ -855,6 +874,8 @@ class _QuizScreenState extends ConsumerState<QuizScreen>
     final prevBestCorrect = (prev['bestCorrect'] as num?)?.toInt() ?? 0;
     final prevBestStars = (prev['bestStars'] as num?)?.toInt() ?? 0;
     final prevBestTime = (prev['bestTimeMs'] as num?)?.toInt();
+    final prevFirstClearAttempt =
+        (prev['firstClearAttemptIndex'] as num?)?.toInt();
 
     final nextBestCorrect = max(prevBestCorrect, correctCount);
     final nextBestStars = max(prevBestStars, _starsForCorrect(correctCount));
@@ -863,13 +884,23 @@ class _QuizScreenState extends ConsumerState<QuizScreen>
     final nextBestTime =
         (prevBestTime == null) ? totalTimeMs : min(prevBestTime, totalTimeMs);
 
-    levels[lvlKey] = {
+    final nextNode = <String, dynamic>{
       'bestStars': nextBestStars,
       'bestCorrect': nextBestCorrect,
       'bestTimeMs': nextBestTime,
       // plays уже инкрементируется в LevelScreen (мы не трогаем)
       'plays': (prev['plays'] as num?)?.toInt() ?? 0,
+      'lastPlayedAt': finishedAtMs,
     };
+    if (prevFirstClearAttempt != null) {
+      nextNode['firstClearAttemptIndex'] = prevFirstClearAttempt;
+    } else if (prevBestStars == 0 && nextBestStars > 0) {
+      nextNode['firstClearAttemptIndex'] = attemptIndex;
+      nextNode['firstClearAt'] = finishedAtMs;
+    } else if (prev['firstClearAt'] != null) {
+      nextNode['firstClearAt'] = prev['firstClearAt'];
+    }
+    levels[lvlKey] = nextNode;
 
     // пересчёт completionPct (ProgressRules.md): floor(sumStars/(N*3)*100) и 100% только при maxStars
     int sumStars = 0;
@@ -886,6 +917,7 @@ class _QuizScreenState extends ConsumerState<QuizScreen>
 
     city['levels'] = levels;
     city['completionPct'] = pct;
+    city['lastPlayedAt'] = finishedAtMs;
 
     cities[cityId] = city;
     obj['cities'] = cities;
@@ -1074,6 +1106,8 @@ class _QuizScreenState extends ConsumerState<QuizScreen>
       levelIndex: _args!.levelIndex,
       correctCount: correctCount,
       totalTimeMs: totalTimeMs,
+      attemptIndex: _args!.attemptIndex,
+      finishedAtMs: finishedAt,
     );
 
     await _writeProfileSnapshot(snap);
@@ -1093,6 +1127,8 @@ class _QuizScreenState extends ConsumerState<QuizScreen>
       levelIndex: _args!.levelIndex,
       correctCount: correctCount,
       totalTimeMs: totalTimeMs,
+      attemptIndex: _args!.attemptIndex,
+      finishedAtMs: finishedAt,
     );
 
     // NEW: закрываем active session уровня, чтобы следующая попытка собрала новый набор

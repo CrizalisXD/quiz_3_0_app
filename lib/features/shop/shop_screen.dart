@@ -831,10 +831,16 @@ class _ShopScreenState extends ConsumerState<ShopScreen>
                         .pushNamedAndRemoveUntil('/home', (r) => false);
                     break;
                   case 1:
-                    Navigator.of(context).pushReplacementNamed('/achievements');
+                    Navigator.of(context).pushNamedAndRemoveUntil(
+                      '/achievements',
+                      (r) => false,
+                    );
                     break;
                   case 2:
-                    Navigator.of(context).pushReplacementNamed('/profile');
+                    Navigator.of(context).pushNamedAndRemoveUntil(
+                      '/profile',
+                      (r) => false,
+                    );
                     break;
                   case 3:
                     break;

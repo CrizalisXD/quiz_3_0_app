@@ -583,13 +583,22 @@ class _HomeScreenState extends State<HomeScreen>
                   case 0:
                     break;
                   case 1:
-                    widget.deps.openAchievements(context);
+                    Navigator.of(context).pushNamedAndRemoveUntil(
+                      AppRoutes.achievements,
+                      (r) => false,
+                    );
                     break;
                   case 2:
-                    widget.deps.openProfile(context);
+                    Navigator.of(context).pushNamedAndRemoveUntil(
+                      AppRoutes.profile,
+                      (r) => false,
+                    );
                     break;
                   case 3:
-                    widget.deps.openShop(context);
+                    Navigator.of(context).pushNamedAndRemoveUntil(
+                      AppRoutes.shop,
+                      (r) => false,
+                    );
                     break;
                 }
               },
