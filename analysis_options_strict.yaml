@@ -1,0 +1,12 @@
+# Opt-in strict analyzer profile (not enabled by default)
+include: package:flutter_lints/flutter.yaml
+linter:
+  rules:
+    - prefer_final_locals
+    - avoid_print
+    - prefer_const_constructors
+    - prefer_const_literals_to_create_immutables
+    - unawaited_futures
+    - unnecessary_lambdas
+    - use_build_context_synchronously
+    - avoid_redundant_argument_values
