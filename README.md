@@ -69,4 +69,5 @@ tool/macos_integration_smoke.sh macos
 - Tests: `test/` and `integration_test/`
 - Smoke runner: `tool/macos_integration_smoke.sh`
 - Project rules: `AGENTS.md`
-
+- Navigation registry: `lib/core/navigation/nav_routes.dart` (tests enforce consistency)
+- Navigation doc: `docs/Navigation.md`
