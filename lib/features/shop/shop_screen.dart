@@ -14,6 +14,8 @@ import 'package:quiz_3_0_app/core/transactions/local_transaction_service.dart';
 import 'package:quiz_3_0_app/core/utils/avatar_utils.dart';
 import 'package:quiz_3_0_app/core/utils/energy_utils.dart';
 import 'package:quiz_3_0_app/core/widgets/kumo_app_bar.dart';
+import 'package:quiz_3_0_app/core/testing/app_test_keys.dart';
+import 'package:quiz_3_0_app/core/navigation/nav_routes.dart' as nav;
 import 'package:quiz_3_0_app/core/widgets/kumo_bottom_nav_bar.dart';
 
 class ShopScreen extends ConsumerStatefulWidget {
@@ -620,12 +622,14 @@ class _ShopScreenState extends ConsumerState<ShopScreen>
     final gems = (economy['gems'] as num?)?.toInt() ?? 0;
 
     return Scaffold(
+      key: const Key(AppTestKeys.shopScreen),
       backgroundColor: const Color(0xFF070B16),
       appBar: KumoAppBar(
         title: 'Магазин',
         trailing: IconButton(
+          key: const Key(AppTestKeys.shopOpenSettings),
           icon: const Icon(Icons.settings, color: Colors.white70),
-          onPressed: () => Navigator.of(context).pushNamed('/settings'),
+          onPressed: () => Navigator.of(context).pushNamed(nav.NavRoutes.settings),
         ),
       ),
       body: Stack(
@@ -657,9 +661,9 @@ class _ShopScreenState extends ConsumerState<ShopScreen>
                       ),
                       dividerColor: Colors.transparent,
                       tabs: const [
-                        Tab(text: 'Энергия'),
-                        Tab(text: 'Валюта'),
-                        Tab(text: 'Косметика'),
+                        Tab(key: Key(AppTestKeys.shopTabEnergy), text: 'Энергия'),
+                        Tab(key: Key(AppTestKeys.shopTabCurrency), text: 'Валюта'),
+                        Tab(key: Key(AppTestKeys.shopTabCosmetics), text: 'Косметика'),
                       ],
                     ),
                   ),
@@ -689,7 +693,9 @@ class _ShopScreenState extends ConsumerState<ShopScreen>
                               fullRestoreEnabled: cur < maxE,
                             ),
                             const SizedBox(height: 12),
-                            _OfferCard(
+                            KeyedSubtree(
+                              key: const Key(AppTestKeys.shopOfferEnergyPlusOne),
+                              child: _OfferCard(
                               key: _energyOfferKey,
                               title: '+1 энергия',
                               subtitle: 'Восстановить 1 энергию',
@@ -700,8 +706,11 @@ class _ShopScreenState extends ConsumerState<ShopScreen>
                               onBuy: _buyEnergyPlus1Gold,
                               highlight: args.fromEnergyZero,
                             ),
+                            ),
                             const SizedBox(height: 10),
-                            _OfferCard(
+                            KeyedSubtree(
+                              key: const Key(AppTestKeys.shopOfferEnergyFull),
+                              child: _OfferCard(
                               title: 'Полная энергия',
                               subtitle: 'Восстановить до $maxE/$maxE',
                               priceText: '${_Catalog.energyFullGemsPrice} gems',
@@ -709,6 +718,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen>
                               cooldownLeft: _cooldownLeft('energy_full_gems'),
                               onBuy: _buyEnergyFullGems,
                               highlight: args.fromEnergyZero,
+                            ),
                             ),
                           ],
                         ),

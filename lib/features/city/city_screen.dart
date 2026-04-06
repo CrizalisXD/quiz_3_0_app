@@ -9,6 +9,8 @@ import 'package:quiz_3_0_app/core/config/game_config.dart';
 import 'package:quiz_3_0_app/core/navigation/animation_routes.dart';
 import 'package:quiz_3_0_app/core/repositories/progress_repository.dart';
 import 'package:quiz_3_0_app/features/home/home_screen.dart' as home;
+import 'package:quiz_3_0_app/core/testing/app_test_keys.dart';
+import 'package:quiz_3_0_app/core/navigation/nav_routes.dart' as nav;
 import 'package:quiz_3_0_app/features/levels/level_screen.dart';
 
 /// ------------------------------------------------------------
@@ -335,6 +337,8 @@ class _CityScreenBody extends StatelessWidget {
       // AppBar отсутствует (Экран городов.md)
       body: Stack(
         children: [
+          const SizedBox.shrink(key: Key(AppTestKeys.cityScreen)),
+          const SizedBox.shrink(key: Key(AppTestKeys.cityReady)),
           Positioned.fill(
             child: Image.asset(
               args.countryArtAsset,
@@ -366,7 +370,7 @@ class _CityScreenBody extends StatelessWidget {
                     }
                   },
                   onSettings: () =>
-                      Navigator.of(context).pushNamed('/settings'),
+                      Navigator.of(context).pushNamed(nav.NavRoutes.settings),
                 ),
               ),
               SliverPadding(
@@ -379,10 +383,15 @@ class _CityScreenBody extends StatelessWidget {
                     final cityId = 'city_$cityIndex';
                     final cp = progress.cities[cityId]!;
                     final locked = !cp.isUnlocked;
+                    final stableId = (args.cityIds.isNotEmpty && args.cityIds.length >= cityIndex)
+                        ? args.cityIds[cityIndex - 1]
+                        : cityId;
 
                     return _StaggeredReveal(
                       index: index,
-                      child: _CityCard(
+                      child: KeyedSubtree(
+                        key: Key('${AppTestKeys.cityCardPrefix}$stableId'),
+                        child: _CityCard(
                         cityId: cityId,
                         cityLabel: _cityName(cityIndex),
                         completionPct: cp.completionPct,
@@ -397,10 +406,6 @@ class _CityScreenBody extends StatelessWidget {
                             );
                             return;
                           }
-                          final stableId = (args.cityIds.isNotEmpty &&
-                                  args.cityIds.length >= cityIndex)
-                              ? args.cityIds[cityIndex - 1]
-                              : null;
 
                           Navigator.of(context).push(
                             AnimationRoutes.cardToTopArea(
@@ -420,6 +425,7 @@ class _CityScreenBody extends StatelessWidget {
                             ),
                           );
                         },
+                        ),
                       ),
                     );
                   },

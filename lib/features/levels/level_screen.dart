@@ -11,6 +11,9 @@ import 'package:quiz_3_0_app/core/navigation/animation_routes.dart';
 import 'package:quiz_3_0_app/core/storage_keys.dart';
 import 'package:quiz_3_0_app/core/utils/energy_utils.dart';
 import 'package:quiz_3_0_app/features/quiz/quiz_screen.dart';
+import 'package:quiz_3_0_app/core/testing/e2e_test_mode.dart';
+import 'package:quiz_3_0_app/core/testing/app_test_keys.dart';
+import 'package:quiz_3_0_app/core/navigation/nav_routes.dart' as nav;
 
 class LevelScreenArgs {
   final String countryId;
@@ -92,16 +95,20 @@ class _LevelScreenState extends State<LevelScreen> {
     bool playsIncremented = false;
 
     try {
-      final ok = await _consumeEnergy(GameConfig.energyCostPerLevel);
-      if (!ok) {
-        await _showEnergyZeroPopup();
-        return;
+      if (!E2ETestMode.enabled) {
+        final ok = await _consumeEnergy(GameConfig.energyCostPerLevel);
+        if (!ok) {
+          await _showEnergyZeroPopup();
+          return;
+        }
+        energyConsumed = true;
       }
-      energyConsumed = true;
 
       final attemptIndex = _getAttemptIndex(levelIndex);
-      await _incrementLevelPlays(levelIndex);
-      playsIncremented = true;
+      if (!E2ETestMode.enabled) {
+        await _incrementLevelPlays(levelIndex);
+        playsIncremented = true;
+      }
 
       final quizArgs = {
         'countryId': a.countryId,
@@ -111,12 +118,11 @@ class _LevelScreenState extends State<LevelScreen> {
         'playerId': 'local',
       };
 
+      final settings = RouteSettings(name: QuizScreen.routeName, arguments: quizArgs);
       final result = await Navigator.of(context).push(
-        AnimationRoutes.levelToQuiz(
-          page: const QuizScreen(),
-          settings:
-              RouteSettings(name: QuizScreen.routeName, arguments: quizArgs),
-        ),
+        E2ETestMode.enabled
+            ? MaterialPageRoute(settings: settings, builder: (_) => const QuizScreen())
+            : AnimationRoutes.levelToQuiz(page: const QuizScreen(), settings: settings),
       );
 
       await _loadProgress();
@@ -192,6 +198,8 @@ class _LevelScreenState extends State<LevelScreen> {
       backgroundColor: const Color(0xFFF4F6FA),
       body: Stack(
         children: [
+          const SizedBox.shrink(key: Key(AppTestKeys.levelScreen)),
+          const SizedBox.shrink(key: Key(AppTestKeys.levelReady)),
           Positioned.fill(
             child: Image.asset(
               headerArt,
@@ -220,7 +228,7 @@ class _LevelScreenState extends State<LevelScreen> {
                     }
                   },
                   onSettings: () =>
-                      Navigator.of(context).pushNamed('/settings'),
+                      Navigator.of(context).pushNamed(nav.NavRoutes.settings),
                 ),
               ),
               SliverPadding(
